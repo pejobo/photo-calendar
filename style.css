@@ -171,6 +171,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 .resize-bottom-left { bottom: -7px; left: -7px; cursor: nesw-resize; }
 .resize-bottom-right { bottom: -7px; right: -7px; cursor: nwse-resize; }
 .photo.selected .resize-handle { display: block; }
+body.crop-mode .resize-handle, .photo.cropping, .photo.cropping .resize-handle {
+    cursor: url("crop-cursor.svg") 6 6, crosshair;
+}
 .calendar { height: 33.3333%; display: flex; flex-direction: column; min-height: 0; }
 .month-title { margin: 0 0 2mm; text-align: center; font-size: 19px; line-height: 1.3; }
 .calendar-grid {

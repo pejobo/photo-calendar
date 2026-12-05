@@ -181,7 +181,7 @@
         element.tabIndex = 0;
         element.setAttribute("role", "button");
         element.setAttribute("aria-pressed", photo.id === selectedPhoto);
-        element.setAttribute("aria-label", `Photo in ${new Intl.DateTimeFormat(project.language, { month: "long" }).format(new Date(project.year, photo.month, 1))}. Shift and drag to zoom, Ctrl and drag to reposition the image inside the crop.`);
+        element.setAttribute("aria-label", `Photo in ${new Intl.DateTimeFormat(project.language, { month: "long" }).format(new Date(project.year, photo.month, 1))}. Shift and drag a corner to crop; Shift and drag the photo to zoom; Ctrl and drag to pan.`);
         const image = document.createElement("img");
         image.src = images.get(photo.id).url;
         image.alt = "";
@@ -470,6 +470,7 @@
         const resizeCorner = event.target.classList.contains("resize-handle")
             ? [...event.target.classList].find(name => name.startsWith("resize-") && name !== "resize-handle").slice(7)
             : null;
+        const cropping = event.shiftKey && !!resizeCorner;
         const rotating = event.target.classList.contains("rotate-handle");
         const rotatingImage = event.target.classList.contains("image-rotate-handle");
         const zooming = (event.shiftKey || event.target.classList.contains("photo-zoom"))
@@ -480,6 +481,7 @@
             beginPhotoMove(event, photo, element);
             return;
         }
+        element.classList.toggle("cropping", cropping);
         const center = element.getBoundingClientRect();
         const centerX = center.x + center.width / 2;
         const centerY = center.y + center.height / 2;
@@ -500,7 +502,8 @@
                 const currentAngle = Math.atan2(pointer.clientY - centerY, pointer.clientX - centerX);
                 photo.imageRotation = (Math.round((start.photo.imageRotation || 0) + (currentAngle - initialAngle) * 180 / Math.PI) + 360) % 360;
             } else if (resizeCorner) {
-                resizePhoto(photo, start.photo, resizeCorner, dx, dy);
+                if (event.shiftKey) cropPhoto(photo, start.photo, resizeCorner, dx, dy, area);
+                else resizePhoto(photo, start.photo, resizeCorner, dx, dy);
             } else if (zooming) {
                 zoomPhotoImage(photo, start.photo, screenDy);
             } else if (panning) {
@@ -510,6 +513,7 @@
             positionPhoto(element, photo);
         }
         function end(pointer) {
+            element.classList.remove("cropping");
             element.removeEventListener("pointermove", move);
             element.removeEventListener("pointerup", end);
             element.removeEventListener("pointercancel", cancel);
@@ -525,6 +529,7 @@
             record(before);
         }
         function cancel(pointer) {
+            element.classList.remove("cropping");
             Object.assign(photo, start.photo);
             positionPhoto(element, photo);
             element.removeEventListener("pointermove", move);
@@ -640,6 +645,72 @@
         photo.imageY = anchorY + (initial.imageY - anchorY) * scale;
         photo.imageWidth = initial.imageWidth * scale;
         photo.imageHeight = initial.imageHeight * scale;
+    }
+
+    function cropPhoto(photo, initial, corner, dx, dy, area) {
+        // Keep the visible image fixed when cropping a rotated frame changes its automatic cover scale.
+        const scale = Math.min(imageCoverScale(initial), 10000 / initial.imageWidth, 10000 / initial.imageHeight);
+        photo.x = initial.x;
+        photo.y = initial.y;
+        photo.width = initial.width;
+        photo.height = initial.height;
+        photo.imageWidth = initial.imageWidth * scale;
+        photo.imageHeight = initial.imageHeight * scale;
+        photo.imageX = initial.imageX - (photo.imageWidth - initial.imageWidth) / 2;
+        photo.imageY = initial.imageY - (photo.imageHeight - initial.imageHeight) / 2;
+        const right = initial.x + initial.width;
+        const bottom = initial.y + initial.height;
+        if (corner.endsWith("left")) {
+            photo.x = clamp(initial.x + dx, Math.max(0, photo.imageX), right - 1);
+            photo.width = right - photo.x;
+        } else {
+            photo.width = clamp(initial.width + dx, 1, Math.min(100, photo.imageX + photo.imageWidth) - initial.x);
+        }
+        if (corner.startsWith("top")) {
+            photo.y = clamp(initial.y + dy, Math.max(0, photo.imageY), bottom - 1);
+            photo.height = bottom - photo.y;
+        } else {
+            photo.height = clamp(initial.height + dy, 1, Math.min(100, photo.imageY + photo.imageHeight) - initial.y);
+        }
+        keepCropInsideImage(photo, initial, area);
+    }
+
+    function keepCropInsideImage(photo, initial, area) {
+        const target = { x: photo.x, y: photo.y, width: photo.width, height: photo.height };
+        const imageX = photo.imageX;
+        const imageY = photo.imageY;
+        const angle = initial.rotation * Math.PI / 180;
+        const cosine = Math.cos(angle);
+        const sine = Math.sin(angle);
+        function positionAt(fraction) {
+            for (const key of ["x", "y", "width", "height"]) {
+                photo[key] = initial[key] + (target[key] - initial[key]) * fraction;
+            }
+            // Anchor the opposite screen corner and keep the image fixed as the rotation center moves.
+            const centerDx = (photo.x + photo.width / 2 - initial.x - initial.width / 2) / 100 * area.width;
+            const centerDy = (photo.y + photo.height / 2 - initial.y - initial.height / 2) / 100 * area.height;
+            const shiftX = ((cosine - 1) * centerDx - sine * centerDy) / area.width * 100;
+            const shiftY = (sine * centerDx + (cosine - 1) * centerDy) / area.height * 100;
+            photo.x += shiftX;
+            photo.y += shiftY;
+            photo.imageX = imageX + shiftX;
+            photo.imageY = imageY + shiftY;
+            return photo.x >= 0 && photo.y >= 0 && photo.x + photo.width <= 100 &&
+                photo.y + photo.height <= 100 &&
+                photo.imageX <= photo.x + 1e-8 && photo.imageY <= photo.y + 1e-8 &&
+                photo.imageX + photo.imageWidth >= photo.x + photo.width - 1e-8 &&
+                photo.imageY + photo.imageHeight >= photo.y + photo.height - 1e-8 &&
+                imageCoverScale(photo) <= 1 + 1e-8;
+        }
+        if (positionAt(1)) return;
+        let allowed = 0;
+        let blocked = 1;
+        while (blocked - allowed > 1e-6) {
+            const fraction = (allowed + blocked) / 2;
+            if (positionAt(fraction)) allowed = fraction;
+            else blocked = fraction;
+        }
+        positionAt(allowed);
     }
 
     function zoomPhotoImage(photo, initial, screenDy) {
@@ -1073,6 +1144,13 @@
     document.addEventListener("pointerdown", event => {
         if (!elements.photoMenu.contains(event.target)) closePhotoMenu();
     });
+    document.addEventListener("keydown", event => {
+        if (event.key === "Shift") document.body.classList.add("crop-mode");
+    });
+    document.addEventListener("keyup", event => {
+        if (event.key === "Shift") document.body.classList.remove("crop-mode");
+    });
+    window.addEventListener("blur", () => document.body.classList.remove("crop-mode"));
     elements.workspace.addEventListener("scroll", () => {
         closePhotoMenu();
         updateMonthFromScroll();
