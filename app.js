@@ -26,7 +26,7 @@
     let images = new Map();
     let month = 0;
     let zoom = .75;
-    let preview = false;
+    let navigating = false;
     let selectedPhoto = null;
     let undoStack = [];
     let redoStack = [];
@@ -64,10 +64,8 @@
         elements.currentMonth.textContent = new Intl.DateTimeFormat(project.language, { month: "long", year: "numeric" })
             .format(new Date(project.year, month, 1));
         elements.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
-        elements.pages.style.setProperty("--preview-scale", zoom * .35 / .75);
+        elements.pages.style.setProperty("--editor-scale", zoom);
         elements.projectName.textContent = `${folder ? folder.name : "Untitled project"}${isDirty() ? " *" : ""}`;
-        document.getElementById("preview").setAttribute("aria-label", preview ? "Back to editor" : "Show print preview");
-        document.getElementById("preview").title = preview ? "Back to editor" : "Show print preview";
     }
 
     function snapshot() {
@@ -229,17 +227,17 @@
         });
         element.append(deleteControl);
         positionPhoto(element, photo);
-        element.classList.toggle("selected", photo.id === selectedPhoto && !preview);
+        element.classList.toggle("selected", photo.id === selectedPhoto);
         element.addEventListener("pointerdown", event => beginPhotoGesture(event, photo, element));
         element.addEventListener("pointerenter", () => {
-            if (!preview && !busy) {
+            if (!busy) {
                 elements.photoHelp.hidden = false;
                 document.body.classList.add("photo-help-visible");
             }
         });
         element.addEventListener("pointerleave", hidePhotoHelp);
         element.addEventListener("contextmenu", event => {
-            if (preview || busy) return;
+            if (busy) return;
             event.preventDefault();
             selectPhoto(photo.id);
             const ordered = orderedPhotos(photo.month);
@@ -254,17 +252,10 @@
             elements.photoMenu.style.top = `${clamp(event.clientY, 0, window.innerHeight - height)}px`;
             elements.photoMenu.querySelector("button:not(:disabled)").focus();
         });
-        element.addEventListener("click", () => {
-            if (!preview) selectPhoto(photo.id);
-        });
+        element.addEventListener("click", () => selectPhoto(photo.id));
         element.addEventListener("keydown", event => {
             if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                if (preview) {
-                    month = photo.month;
-                    setPreview(false);
-                    return;
-                }
                 selectPhoto(photo.id);
                 return;
             }
@@ -328,7 +319,6 @@
     function createPage(monthIndex) {
         const frame = document.createElement("div");
         frame.className = `page-frame${monthIndex === month ? " active" : ""}`;
-        frame.style.setProperty("--editor-scale", zoom);
         const page = document.createElement("section");
         page.className = `page${monthIndex === month ? " active" : ""}`;
         page.dataset.month = monthIndex;
@@ -349,8 +339,9 @@
         photoArea.addEventListener("dragleave", () => photoArea.classList.remove("drag-over"));
         photoArea.addEventListener("drop", event => {
             photoArea.classList.remove("drag-over");
-            if (preview) return;
             event.preventDefault();
+            event.stopPropagation();
+            page.classList.remove("drag-over");
             runTask(() => importPhotos(Array.from(event.dataTransfer.files), monthIndex));
         });
         photoArea.addEventListener("pointerdown", event => {
@@ -423,7 +414,7 @@
         content.append(photoArea, calendar);
         page.append(content);
         page.addEventListener("dragover", event => {
-            if (preview && event.dataTransfer.types.includes("Files")) {
+            if (event.dataTransfer.types.includes("Files")) {
                 event.preventDefault();
                 page.classList.add("drag-over");
             }
@@ -432,17 +423,11 @@
             if (!(event.relatedTarget instanceof Node) || !page.contains(event.relatedTarget)) page.classList.remove("drag-over");
         });
         page.addEventListener("drop", event => {
-            if (!preview || !event.dataTransfer.types.includes("Files")) return;
+            if (!event.dataTransfer.types.includes("Files")) return;
             event.preventDefault();
             page.classList.remove("drag-over");
             photoArea.classList.remove("drag-over");
             runTask(() => importPhotos(Array.from(event.dataTransfer.files), monthIndex));
-        });
-        page.addEventListener("click", () => {
-            if (preview) {
-                month = monthIndex;
-                setPreview(false);
-            }
         });
         frame.append(page);
         return frame;
@@ -467,8 +452,8 @@
     function selectPhoto(id) {
         selectedPhoto = id;
         document.querySelectorAll(".photo").forEach(element => {
-            element.classList.toggle("selected", element.dataset.id === id && !preview);
-            element.setAttribute("aria-pressed", element.dataset.id === id && !preview);
+            element.classList.toggle("selected", element.dataset.id === id);
+            element.setAttribute("aria-pressed", element.dataset.id === id);
         });
         updateControls();
     }
@@ -478,11 +463,7 @@
     }
 
     function beginPhotoGesture(event, photo, element) {
-        if (preview) {
-            beginPreviewPhotoGesture(event, photo, element);
-            return;
-        }
-        if (event.button !== 0) return;
+        if (event.button !== 0 || busy) return;
         event.preventDefault();
         selectPhoto(photo.id);
         const area = element.parentElement.getBoundingClientRect();
@@ -497,6 +478,10 @@
             && !rotating && !rotatingImage && !resizeCorner;
         const panning = (event.ctrlKey || event.target.classList.contains("photo-pan"))
             && !zooming && !rotating && !rotatingImage && !resizeCorner;
+        if (!rotating && !rotatingImage && !resizeCorner && !zooming && !panning) {
+            beginPhotoMove(event, photo, element);
+            return;
+        }
         const center = element.getBoundingClientRect();
         const centerX = center.x + center.width / 2;
         const centerY = center.y + center.height / 2;
@@ -523,11 +508,6 @@
             } else if (panning) {
                 photo.imageX = clamp(start.photo.imageX + dx, photo.x + photo.width - photo.imageWidth, photo.x);
                 photo.imageY = clamp(start.photo.imageY + dy, photo.y + photo.height - photo.imageHeight, photo.y);
-            } else {
-                photo.x = clamp(start.photo.x + screenDx / area.width * 100, 0, 100 - photo.width);
-                photo.y = clamp(start.photo.y + screenDy / area.height * 100, 0, 100 - photo.height);
-                photo.imageX = start.photo.imageX + photo.x - start.photo.x;
-                photo.imageY = start.photo.imageY + photo.y - start.photo.y;
             }
             positionPhoto(element, photo);
         }
@@ -559,12 +539,12 @@
         element.addEventListener("pointercancel", cancel);
     }
 
-    function beginPreviewPhotoGesture(event, photo, element) {
-        if (event.button !== 0 || busy) return;
-        event.preventDefault();
+    function beginPhotoMove(event, photo, element) {
         const startX = event.clientX;
         const startY = event.clientY;
         const bounds = element.getBoundingClientRect();
+        const grabX = (startX - bounds.left) / bounds.width;
+        const grabY = (startY - bounds.top) / bounds.height;
         let ghost = null;
         let targetPage = null;
         let pointerX = startX;
@@ -626,7 +606,8 @@
                 element.addEventListener("click", suppressClick, { once: true });
                 setTimeout(() => element.removeEventListener("click", suppressClick), 0);
                 if (destination) {
-                    movePhotoInGrid(photo.id, Number(destination.dataset.month), pointer, destination.querySelector(".photo-area"));
+                    movePhotoInGrid(photo.id, Number(destination.dataset.month), pointer, destination.querySelector(".photo-area"),
+                        grabX, grabY);
                 }
             }
         }
@@ -686,12 +667,12 @@
         render();
     }
 
-    function movePhotoInGrid(id, targetMonth, event, targetArea) {
+    function movePhotoInGrid(id, targetMonth, event, targetArea, grabX, grabY) {
         const photo = project.photos.find(item => item.id === id);
         if (!photo) return;
         const area = targetArea.getBoundingClientRect();
-        const x = clamp((event.clientX - area.left) / area.width * 100 - photo.width / 2, 0, 100 - photo.width);
-        const y = clamp((event.clientY - area.top) / area.height * 100 - photo.height / 2, 0, 100 - photo.height);
+        const x = clamp((event.clientX - area.left) / area.width * 100 - grabX * photo.width, 0, 100 - photo.width);
+        const y = clamp((event.clientY - area.top) / area.height * 100 - grabY * photo.height, 0, 100 - photo.height);
         const before = snapshot();
         photo.imageX += x - photo.x;
         photo.imageY += y - photo.y;
@@ -832,9 +813,8 @@
         undoStack = [];
         redoStack = [];
         savedProject = saved;
-        preview = false;
-        document.body.classList.remove("preview");
         render();
+        elements.workspace.scrollTo(0, 0);
         showStatus(adjusted
             ? `Opened ${chosen.name}. Updated ${adjusted} older photo frame${adjusted === 1 ? "" : "s"} to match the visible image; save to keep this change.`
             : `Opened ${chosen.name}.`);
@@ -934,18 +914,43 @@
         }
     }
 
-    function setPreview(value) {
-        closePhotoMenu();
-        hidePhotoHelp();
-        preview = value;
-        document.body.classList.toggle("preview", preview);
-        selectPhoto(null);
+    function focusMonth(index) {
+        month = (index + 12) % 12;
         document.querySelectorAll(".page").forEach(page => {
             const active = Number(page.dataset.month) === month;
             page.classList.toggle("active", active);
             page.parentElement.classList.toggle("active", active);
         });
         updateControls();
+        navigating = true;
+        document.querySelectorAll(".page-frame")[month].scrollIntoView({ behavior: "instant", block: "start", inline: "nearest" });
+        requestAnimationFrame(() => { navigating = false; });
+    }
+
+    function updateMonthFromScroll() {
+        if (navigating) return;
+        const workspace = elements.workspace.getBoundingClientRect();
+        let closest = null;
+        let distance = Infinity;
+        document.querySelectorAll(".page-frame").forEach((frame, index) => {
+            const bounds = frame.getBoundingClientRect();
+            if (bounds.right <= workspace.left || bounds.left >= workspace.right ||
+                bounds.bottom <= workspace.top || bounds.top >= workspace.bottom) return;
+            const offset = Math.max(0, bounds.top - workspace.top) + Math.max(0, bounds.left - workspace.left);
+            if (offset < distance) {
+                closest = index;
+                distance = offset;
+            }
+        });
+        if (closest !== null && closest !== month) {
+            month = closest;
+            document.querySelectorAll(".page").forEach(page => {
+                const active = Number(page.dataset.month) === month;
+                page.classList.toggle("active", active);
+                page.parentElement.classList.toggle("active", active);
+            });
+            updateControls();
+        }
     }
 
     document.getElementById("new").addEventListener("click", () => {
@@ -959,8 +964,8 @@
         undoStack = [];
         redoStack = [];
         savedProject = snapshot();
-        setPreview(false);
         render();
+        elements.workspace.scrollTo(0, 0);
         showStatus("New project.");
     });
     document.getElementById("open").addEventListener("click", () => runTask(openProject));
@@ -1041,21 +1046,18 @@
     document.getElementById("text-undo").addEventListener("click", undo);
     document.getElementById("text-redo").addEventListener("click", redo);
     document.getElementById("previous").addEventListener("click", () => {
-        month = (month + 11) % 12;
-        setPreview(false);
+        focusMonth(month + 11);
     });
     document.getElementById("next").addEventListener("click", () => {
-        month = (month + 1) % 12;
-        setPreview(false);
+        focusMonth(month + 1);
     });
     for (const [id, delta] of [["zoom-in", .1], ["zoom-out", -.1]]) {
         document.getElementById(id).addEventListener("click", () => {
             zoom = clamp(Math.round((zoom + delta) * 100) / 100, .35, 1.5);
-            document.querySelectorAll(".page-frame").forEach(frame => { frame.style.setProperty("--editor-scale", zoom); });
+            elements.pages.style.setProperty("--editor-scale", zoom);
             updateControls();
         });
     }
-    document.getElementById("preview").addEventListener("click", () => setPreview(!preview));
     document.getElementById("print").addEventListener("click", () => window.print());
     document.getElementById("remove-photo").addEventListener("click", () => {
         closePhotoMenu();
@@ -1067,7 +1069,10 @@
     document.addEventListener("pointerdown", event => {
         if (!elements.photoMenu.contains(event.target)) closePhotoMenu();
     });
-    elements.workspace.addEventListener("scroll", closePhotoMenu);
+    elements.workspace.addEventListener("scroll", () => {
+        closePhotoMenu();
+        updateMonthFromScroll();
+    });
     window.addEventListener("resize", closePhotoMenu);
     document.addEventListener("keydown", event => {
         if (event.key === "Escape" && !elements.photoMenu.hidden) {
@@ -1094,7 +1099,7 @@
             return;
         }
         if (event.ctrlKey || event.metaKey || event.altKey) return;
-        if ((event.key === "Delete" || event.key === "Backspace") && selectedPhoto && !preview) {
+        if ((event.key === "Delete" || event.key === "Backspace") && selectedPhoto) {
             event.preventDefault();
             removePhoto();
             return;

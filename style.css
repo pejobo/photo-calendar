@@ -69,14 +69,19 @@ body.photo-help-visible #status.error { bottom: 60px; }
 #photo-menu button { width: 100%; padding: 7px 10px; text-align: left; border: 0; background: white; }
 #photo-menu button:hover, #photo-menu button:focus-visible { background: #e0edfa; }
 #workspace { flex: 1; min-height: 0; padding: 12px 20px 50px; overflow: auto; }
-#pages { display: flex; justify-content: center; }
+#pages {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, calc(210mm * var(--editor-scale)));
+    gap: 12px;
+    justify-content: safe center;
+}
 .page-frame {
     position: relative;
     flex: none;
     width: calc(210mm * var(--editor-scale));
     height: calc(297mm * var(--editor-scale));
 }
-.page-frame:not(.active) { display: none; }
+.page-frame.active { outline: 2px solid #1262ad; outline-offset: 3px; }
 .page {
     --inset: 10mm;
     position: relative;
@@ -198,35 +203,7 @@ body.photo-help-visible #status.error { bottom: 60px; }
     overflow-wrap: anywhere;
 }
 .printed-note { display: none; }
-body.preview #pages {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, calc(210mm * var(--preview-scale)));
-    grid-auto-rows: calc(297mm * var(--preview-scale));
-    gap: 12px;
-    justify-content: center;
-}
-body.preview .page-frame {
-    display: block;
-    width: calc(210mm * var(--preview-scale));
-    height: calc(297mm * var(--preview-scale));
-}
-body.preview .page {
-    transform: scale(var(--preview-scale));
-    cursor: pointer;
-}
-body.preview .page.drag-over { outline: 3px dashed #1773be; outline-offset: -3px; }
-body.preview .day textarea { display: none; }
-body.preview .printed-note {
-    display: block;
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font-size: 9px;
-    line-height: 1.1;
-}
-body.preview .photo { cursor: grab; }
+.page.drag-over { outline: 3px dashed #1773be; outline-offset: -3px; }
 .photo-drag-ghost { position: fixed; z-index: 10 !important; pointer-events: none; opacity: .8; }
 dialog { border: 1px solid #aeb8c3; border-radius: 8px; padding: 24px; box-shadow: 0 12px 40px #0005; }
 dialog::backdrop { background: #1d273b80; }
@@ -264,17 +241,18 @@ dialog input, dialog select { padding: 6px; }
     body { display: block; height: auto; overflow: visible; }
     .toolbar, #status, #photo-help, #photo-menu, dialog { display: none !important; }
     #workspace { padding: 0; overflow: visible; }
-    #pages, body.preview #pages { display: block; }
-    .page-frame, .page-frame:not(.active), body.preview .page-frame {
+    #pages { display: block; }
+    .page-frame {
         display: block;
         width: 210mm;
         height: 297mm;
         margin: 0;
+        outline: 0;
         break-after: page;
         page-break-after: always;
     }
     .page-frame:last-child { break-after: auto; page-break-after: auto; }
-    .page, body.preview .page {
+    .page {
         display: block;
         width: 210mm;
         height: 297mm;
