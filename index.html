@@ -20,6 +20,7 @@
             <button id="texts" type="button" title="Manage calendar texts">Text</button>
             <button id="undo" type="button" aria-label="Undo" title="Undo">↶</button>
             <button id="redo" type="button" aria-label="Redo" title="Redo">↷</button>
+            <button id="help" type="button" aria-label="Help" title="Help">?</button>
         </div>
         <div class="toolbar-group">
             <button id="previous" type="button" aria-label="Previous month" title="Previous month">‹</button>
@@ -34,7 +35,6 @@
         </div>
     </header>
     <p id="status" role="status" aria-live="polite"></p>
-    <p id="photo-help" hidden>Drag to move. Blue corners resize the photo; Shift+drag or the top-left yellow control zooms the image; Ctrl+drag or the top-right control pans it. The bottom-right control removes the photo. The top handle rotates the frame, the bottom orange handle rotates the image. Right-click for more actions.</p>
     <div id="photo-menu" role="menu" hidden>
         <button id="layer-up" type="button" role="menuitem">Move up one level</button>
         <button id="layer-down" type="button" role="menuitem">Move down one level</button>
@@ -59,8 +59,17 @@
             </div>
         </form>
     </dialog>
+    <dialog id="help-dialog" aria-labelledby="help-title">
+        <div class="dialog-heading">
+            <h2 id="help-title">Help</h2>
+            <button id="close-help" type="button" aria-label="Close help" title="Close">✕</button>
+        </div>
+        <p>Drop photos onto a month. Drag a photo to move it within or between months. Blue corners resize the frame; the top handle rotates the frame and the orange handle rotates the image. The orange handle moves inside the photo near the bottom edge.</p>
+        <p>Shift+drag or drag the top-left yellow control to zoom the image inside its frame. Ctrl+drag or drag the top-right yellow control to pan it. Use the bottom-right control or Delete to remove a selected photo. Right-click a photo to change its layer or remove it.</p>
+        <p>Type notes directly in day cells or use Text to manage them. Page Up/Down navigates between months; + and - change the grid zoom. Save or Save as to keep your changes. Press Escape or the X above to close this help.</p>
+    </dialog>
     <dialog id="texts-dialog" aria-label="Calendar texts">
-        <div class="texts-heading">
+        <div class="dialog-heading">
             <h2>Calendar texts</h2>
             <button id="text-undo" type="button" aria-label="Undo text change" title="Undo" disabled>↶</button>
             <button id="text-redo" type="button" aria-label="Redo text change" title="Redo" disabled>↷</button>

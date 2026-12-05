@@ -5,7 +5,6 @@
     const elements = {
         pages: document.querySelector("#pages"),
         status: document.querySelector("#status"),
-        photoHelp: document.querySelector("#photo-help"),
         photoMenu: document.querySelector("#photo-menu"),
         workspace: document.querySelector("#workspace"),
         projectName: document.querySelector("#project-name"),
@@ -15,6 +14,7 @@
         redo: document.querySelector("#redo"),
         settingsDialog: document.querySelector("#settings-dialog"),
         settingsForm: document.querySelector("#settings-form"),
+        helpDialog: document.querySelector("#help-dialog"),
         textsDialog: document.querySelector("#texts-dialog"),
         textList: document.querySelector("#text-list"),
         textForm: document.querySelector("#text-form"),
@@ -229,13 +229,6 @@
         positionPhoto(element, photo);
         element.classList.toggle("selected", photo.id === selectedPhoto);
         element.addEventListener("pointerdown", event => beginPhotoGesture(event, photo, element));
-        element.addEventListener("pointerenter", () => {
-            if (!busy) {
-                elements.photoHelp.hidden = false;
-                document.body.classList.add("photo-help-visible");
-            }
-        });
-        element.addEventListener("pointerleave", hidePhotoHelp);
         element.addEventListener("contextmenu", event => {
             if (busy) return;
             event.preventDefault();
@@ -295,6 +288,14 @@
         image.style.width = `${photo.imageWidth / photo.width * 100}%`;
         image.style.height = `${photo.imageHeight / photo.height * 100}%`;
         image.style.transform = `rotate(${photo.imageRotation || 0}deg) scale(${imageCoverScale(photo)})`;
+        if (element.isConnected && element.classList.contains("selected")) positionImageRotationHandle(element);
+    }
+
+    function positionImageRotationHandle(element) {
+        element.classList.remove("image-handle-inside");
+        const handle = element.querySelector(".image-rotate-handle").getBoundingClientRect();
+        const area = element.parentElement.getBoundingClientRect();
+        element.classList.toggle("image-handle-inside", handle.bottom > area.bottom);
     }
 
     function imageCoverScale(photo) {
@@ -378,7 +379,7 @@
             if (day < 1 || day > count) {
                 wrapper.className = "empty-day";
             } else {
-                wrapper.className = "day";
+                wrapper.className = `day${day <= 7 ? " day-top-edge" : ""}${cell % 7 === 0 || day === 1 ? " day-left-edge" : ""}`;
                 const number = document.createElement("span");
                 number.className = "day-number";
                 number.textContent = day;
@@ -435,14 +436,10 @@
 
     function render() {
         closePhotoMenu();
-        hidePhotoHelp();
         elements.pages.replaceChildren(...Array.from({ length: 12 }, (_, index) => createPage(index)));
+        const selected = elements.pages.querySelector(".photo.selected");
+        if (selected) positionImageRotationHandle(selected);
         updateControls();
-    }
-
-    function hidePhotoHelp() {
-        elements.photoHelp.hidden = true;
-        document.body.classList.remove("photo-help-visible");
     }
 
     function closePhotoMenu() {
@@ -454,6 +451,7 @@
         document.querySelectorAll(".photo").forEach(element => {
             element.classList.toggle("selected", element.dataset.id === id);
             element.setAttribute("aria-pressed", element.dataset.id === id);
+            if (element.dataset.id === id) positionImageRotationHandle(element);
         });
         updateControls();
     }
@@ -899,7 +897,6 @@
         }
         busy = true;
         closePhotoMenu();
-        hidePhotoHelp();
         elements.workspace.inert = true;
         updateControls();
         try {
@@ -978,6 +975,13 @@
         elements.settingsForm.elements.showYear.checked = project.showYear;
         elements.settingsForm.elements.showFullDayNames.checked = project.showFullDayNames;
         elements.settingsDialog.showModal();
+    });
+    document.getElementById("help").addEventListener("click", () => elements.helpDialog.showModal());
+    document.getElementById("close-help").addEventListener("click", () => elements.helpDialog.close());
+    elements.helpDialog.addEventListener("keydown", event => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        elements.helpDialog.close();
     });
     document.getElementById("cancel-settings").addEventListener("click", () => elements.settingsDialog.close());
     elements.settingsForm.addEventListener("submit", event => {
@@ -1091,7 +1095,8 @@
             }
             return;
         }
-        if (event.target.closest("input, textarea, select, [contenteditable]") || elements.settingsDialog.open || busy) return;
+        if (event.target.closest("input, textarea, select, [contenteditable]") ||
+            elements.settingsDialog.open || elements.helpDialog.open || busy) return;
         if ((event.ctrlKey || event.metaKey) && !event.altKey && ["z", "y"].includes(event.key.toLowerCase())) {
             event.preventDefault();
             const redo = event.key.toLowerCase() === "y" || event.shiftKey;
