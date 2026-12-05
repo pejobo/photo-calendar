@@ -234,10 +234,17 @@
             elements.photoMenu.style.top = `${clamp(event.clientY, 0, window.innerHeight - height)}px`;
             elements.photoMenu.querySelector("button:not(:disabled)").focus();
         });
-        element.addEventListener("click", () => selectPhoto(photo.id));
+        element.addEventListener("click", () => {
+            if (!preview) selectPhoto(photo.id);
+        });
         element.addEventListener("keydown", event => {
             if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
+                if (preview) {
+                    month = photo.month;
+                    setPreview(false);
+                    return;
+                }
                 selectPhoto(photo.id);
                 return;
             }
@@ -317,9 +324,10 @@
         });
         photoArea.addEventListener("dragleave", () => photoArea.classList.remove("drag-over"));
         photoArea.addEventListener("drop", event => {
-            event.preventDefault();
             photoArea.classList.remove("drag-over");
-            if (!preview) runTask(() => importPhotos(Array.from(event.dataTransfer.files), monthIndex));
+            if (preview) return;
+            event.preventDefault();
+            runTask(() => importPhotos(Array.from(event.dataTransfer.files), monthIndex));
         });
         photoArea.addEventListener("pointerdown", event => {
             if (event.target === photoArea) selectPhoto(null);
@@ -390,6 +398,22 @@
         calendar.append(title, grid);
         content.append(photoArea, calendar);
         page.append(content);
+        page.addEventListener("dragover", event => {
+            if (preview && event.dataTransfer.types.includes("Files")) {
+                event.preventDefault();
+                page.classList.add("drag-over");
+            }
+        });
+        page.addEventListener("dragleave", event => {
+            if (!(event.relatedTarget instanceof Node) || !page.contains(event.relatedTarget)) page.classList.remove("drag-over");
+        });
+        page.addEventListener("drop", event => {
+            if (!preview || !event.dataTransfer.types.includes("Files")) return;
+            event.preventDefault();
+            page.classList.remove("drag-over");
+            photoArea.classList.remove("drag-over");
+            runTask(() => importPhotos(Array.from(event.dataTransfer.files), monthIndex));
+        });
         page.addEventListener("click", () => {
             if (preview) {
                 month = monthIndex;
@@ -430,7 +454,11 @@
     }
 
     function beginPhotoGesture(event, photo, element) {
-        if (preview || event.button !== 0) return;
+        if (preview) {
+            beginPreviewPhotoGesture(event, photo, element);
+            return;
+        }
+        if (event.button !== 0) return;
         event.preventDefault();
         selectPhoto(photo.id);
         const area = element.parentElement.getBoundingClientRect();
@@ -507,6 +535,88 @@
         element.addEventListener("pointercancel", cancel);
     }
 
+    function beginPreviewPhotoGesture(event, photo, element) {
+        if (event.button !== 0 || busy) return;
+        event.preventDefault();
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const bounds = element.getBoundingClientRect();
+        let ghost = null;
+        let targetPage = null;
+        let pointerX = startX;
+        let pointerY = startY;
+        let scrollFrame = 0;
+        element.setPointerCapture(event.pointerId);
+        function highlightTarget() {
+            targetPage?.classList.remove("drag-over");
+            targetPage = document.elementFromPoint(pointerX, pointerY)?.closest("#pages .page") || null;
+            targetPage?.classList.add("drag-over");
+        }
+        function scrollDuringDrag() {
+            const workspace = elements.workspace.getBoundingClientRect();
+            const delta = pointerY < workspace.top + 36 ? -12 : pointerY > workspace.bottom - 36 ? 12 : 0;
+            if (delta) {
+                const before = elements.workspace.scrollTop;
+                elements.workspace.scrollTop += delta;
+                if (elements.workspace.scrollTop !== before) highlightTarget();
+            }
+            scrollFrame = requestAnimationFrame(scrollDuringDrag);
+        }
+        function move(pointer) {
+            pointerX = pointer.clientX;
+            pointerY = pointer.clientY;
+            const dx = pointer.clientX - startX;
+            const dy = pointer.clientY - startY;
+            if (!ghost && Math.hypot(dx, dy) < 5) return;
+            if (!ghost) {
+                ghost = element.cloneNode(true);
+                ghost.classList.add("photo-drag-ghost");
+                ghost.setAttribute("aria-hidden", "true");
+                ghost.tabIndex = -1;
+                ghost.style.width = `${bounds.width}px`;
+                ghost.style.height = `${bounds.height}px`;
+                document.body.append(ghost);
+                element.style.opacity = ".35";
+                scrollFrame = requestAnimationFrame(scrollDuringDrag);
+            }
+            ghost.style.left = `${bounds.left + dx}px`;
+            ghost.style.top = `${bounds.top + dy}px`;
+            highlightTarget();
+        }
+        function finish(pointer) {
+            element.removeEventListener("pointermove", move);
+            element.removeEventListener("pointerup", end);
+            element.removeEventListener("pointercancel", cancel);
+            if (element.hasPointerCapture(pointer.pointerId)) element.releasePointerCapture(pointer.pointerId);
+            cancelAnimationFrame(scrollFrame);
+            ghost?.remove();
+            element.style.opacity = "";
+            targetPage?.classList.remove("drag-over");
+        }
+        function end(pointer) {
+            if (ghost) highlightTarget();
+            const destination = targetPage;
+            const moved = !!ghost;
+            finish(pointer);
+            if (moved) {
+                element.addEventListener("click", suppressClick, { once: true });
+                setTimeout(() => element.removeEventListener("click", suppressClick), 0);
+                if (destination) {
+                    movePhotoInGrid(photo.id, Number(destination.dataset.month), pointer, destination.querySelector(".photo-area"));
+                }
+            }
+        }
+        function suppressClick(click) {
+            click.stopPropagation();
+        }
+        function cancel(pointer) {
+            finish(pointer);
+        }
+        element.addEventListener("pointermove", move);
+        element.addEventListener("pointerup", end);
+        element.addEventListener("pointercancel", cancel);
+    }
+
     function resizePhoto(photo, initial, corner, dx, dy) {
         const left = corner.endsWith("left");
         const top = corner.startsWith("top");
@@ -558,6 +668,25 @@
         const before = snapshot();
         project.photos = project.photos.filter(photo => photo.id !== selectedPhoto);
         selectedPhoto = null;
+        record(before);
+        render();
+    }
+
+    function movePhotoInGrid(id, targetMonth, event, targetArea) {
+        const photo = project.photos.find(item => item.id === id);
+        if (!photo) return;
+        const area = targetArea.getBoundingClientRect();
+        const x = clamp((event.clientX - area.left) / area.width * 100 - photo.width / 2, 0, 100 - photo.width);
+        const y = clamp((event.clientY - area.top) / area.height * 100 - photo.height / 2, 0, 100 - photo.height);
+        const before = snapshot();
+        photo.imageX += x - photo.x;
+        photo.imageY += y - photo.y;
+        photo.x = x;
+        photo.y = y;
+        if (photo.month !== targetMonth) {
+            photo.z = Math.max(0, ...project.photos.filter(item => item.month === targetMonth).map(item => item.z)) + 1;
+            photo.month = targetMonth;
+        }
         record(before);
         render();
     }

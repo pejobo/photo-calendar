@@ -198,6 +198,7 @@ body.preview .page {
     transform: scale(var(--preview-scale));
     cursor: pointer;
 }
+body.preview .page.drag-over { outline: 3px dashed #1773be; outline-offset: -3px; }
 body.preview .day textarea { display: none; }
 body.preview .printed-note {
     display: block;
@@ -209,7 +210,8 @@ body.preview .printed-note {
     font-size: 9px;
     line-height: 1.1;
 }
-body.preview .photo { pointer-events: none; }
+body.preview .photo { cursor: grab; }
+.photo-drag-ghost { position: fixed; z-index: 10 !important; pointer-events: none; opacity: .8; }
 dialog { border: 1px solid #aeb8c3; border-radius: 8px; padding: 24px; box-shadow: 0 12px 40px #0005; }
 dialog::backdrop { background: #1d273b80; }
 dialog h2 { margin-top: 0; }
