@@ -183,7 +183,7 @@
         element.tabIndex = 0;
         element.setAttribute("role", "button");
         element.setAttribute("aria-pressed", photo.id === selectedPhoto);
-        element.setAttribute("aria-label", `Photo in ${new Intl.DateTimeFormat(project.language, { month: "long" }).format(new Date(project.year, photo.month, 1))}. Shift and drag a corner to crop; Shift and drag the photo to zoom; Ctrl and drag to pan.`);
+        element.setAttribute("aria-label", `Photo in ${new Intl.DateTimeFormat(project.language, { month: "long" }).format(new Date(project.year, photo.month, 1))}. Arrow keys move, Shift and arrows resize, Ctrl and arrows crop.`);
         const image = document.createElement("img");
         image.src = images.get(photo.id).url;
         image.alt = "";
@@ -254,27 +254,51 @@
                 selectPhoto(photo.id);
                 return;
             }
-            if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Delete", "Backspace"].includes(event.key)) return;
-            event.preventDefault();
-            selectPhoto(photo.id);
-            if (event.key === "Delete" || event.key === "Backspace") {
+            if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) &&
+                !event.altKey && !event.metaKey) {
+                selectPhoto(photo.id);
+            } else if (event.key === "Delete" || event.key === "Backspace") {
+                event.preventDefault();
+                selectPhoto(photo.id);
                 removePhoto();
-                return;
             }
-            const before = snapshot();
-            const step = event.shiftKey ? 5 : 1;
-            const direction = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-            const [dx, dy] = direction[event.key];
-            const x = clamp(photo.x + dx, 0, 100 - photo.width);
-            const y = clamp(photo.y + dy, 0, 100 - photo.height);
+        });
+        return element;
+    }
+
+    function adjustSelectedPhoto(event, dx, dy) {
+        const photo = project.photos.find(item => item.id === selectedPhoto);
+        const element = Array.from(elements.pages.querySelectorAll(".photo")).find(item => item.dataset.id === selectedPhoto);
+        if (!photo || !element) {
+            showStatus("The selected photo is no longer available.", true);
+            return;
+        }
+        const before = snapshot();
+        const initial = { ...photo };
+        const area = element.parentElement.getBoundingClientRect();
+        const horizontal = dx / area.width * 100;
+        const vertical = dy / area.height * 100;
+        if (event.ctrlKey) {
+            cropPhoto(photo, initial, "bottom-right", horizontal, vertical, area);
+        } else if (event.shiftKey) {
+            resizePhoto(photo, initial, "bottom-right", horizontal, vertical);
+        } else {
+            const x = clamp(photo.x + horizontal, 0, 100 - photo.width);
+            const y = clamp(photo.y + vertical, 0, 100 - photo.height);
             photo.imageX += x - photo.x;
             photo.imageY += y - photo.y;
             photo.x = x;
             photo.y = y;
-            positionPhoto(element, photo);
-            record(before);
-        });
-        return element;
+        }
+        try {
+            model.validateProject(project);
+        } catch (error) {
+            Object.assign(photo, initial);
+            showStatus(error.message, true, error);
+            return;
+        }
+        positionPhoto(element, photo);
+        record(before);
     }
 
     function positionPhoto(element, photo) {
@@ -1130,7 +1154,7 @@
     });
     for (const [id, delta] of [["zoom-in", .1], ["zoom-out", -.1]]) {
         document.getElementById(id).addEventListener("click", () => {
-            zoom = clamp(Math.round((zoom + delta) * 100) / 100, .35, 1.5);
+            zoom = clamp(Math.round((zoom + delta) * 100) / 100, .35, 3);
             elements.pages.style.setProperty("--editor-scale", zoom);
             updateControls();
         });
@@ -1187,6 +1211,14 @@
             event.preventDefault();
             const redo = event.key.toLowerCase() === "y" || event.shiftKey;
             (redo ? elements.redo : elements.undo).click();
+            return;
+        }
+        const direction = {
+            ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]
+        }[event.key];
+        if (direction && selectedPhoto && !event.altKey && !event.metaKey) {
+            event.preventDefault();
+            adjustSelectedPhoto(event, ...direction);
             return;
         }
         if (event.ctrlKey || event.metaKey || event.altKey) return;

@@ -273,11 +273,12 @@ dialog input, dialog select { padding: 6px; }
         display: block;
         flex: 1;
         min-height: 0;
+        padding-top: 2px;
         overflow: hidden;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
         font-size: 9px;
-        line-height: 1.1;
+        line-height: 1.25;
     }
     .photo.selected { outline: 0; }
     .resize-handle, .rotate-handle, .image-rotate-handle, .photo-overlay { display: none !important; }
