@@ -24,7 +24,7 @@
     let project = model.blankProject();
     let folder = null;
     let images = new Map();
-    let month = new Date().getMonth();
+    let month = 0;
     let zoom = .75;
     let preview = false;
     let selectedPhoto = null;
@@ -183,7 +183,7 @@
         element.tabIndex = 0;
         element.setAttribute("role", "button");
         element.setAttribute("aria-pressed", photo.id === selectedPhoto);
-        element.setAttribute("aria-label", `Photo in ${new Intl.DateTimeFormat(project.language, { month: "long" }).format(new Date(project.year, photo.month, 1))}. Shift and drag to reposition the image inside the crop.`);
+        element.setAttribute("aria-label", `Photo in ${new Intl.DateTimeFormat(project.language, { month: "long" }).format(new Date(project.year, photo.month, 1))}. Shift and drag to zoom, Ctrl and drag to reposition the image inside the crop.`);
         const image = document.createElement("img");
         image.src = images.get(photo.id).url;
         image.alt = "";
@@ -203,11 +203,31 @@
         const imageRotation = document.createElement("span");
         imageRotation.className = "image-rotate-handle";
         element.append(imageRotation);
-        for (const edge of ["top", "right", "bottom", "left"]) {
-            const cropHandle = document.createElement("span");
-            cropHandle.className = `crop-handle crop-${edge}`;
-            element.append(cropHandle);
+        for (const [action, label, icon] of [
+            ["zoom", "Drag up or down to zoom the image", "+"],
+            ["pan", "Drag to pan the image", "✥"]
+        ]) {
+            const control = document.createElement("span");
+            control.className = `photo-overlay photo-${action}`;
+            control.title = label;
+            control.setAttribute("aria-hidden", "true");
+            control.textContent = icon;
+            element.append(control);
         }
+        const deleteControl = document.createElement("button");
+        deleteControl.type = "button";
+        deleteControl.className = "photo-overlay photo-delete";
+        deleteControl.setAttribute("aria-label", "Remove photo");
+        deleteControl.title = "Remove photo";
+        deleteControl.textContent = "×";
+        deleteControl.addEventListener("pointerdown", event => event.stopPropagation());
+        deleteControl.addEventListener("keydown", event => event.stopPropagation());
+        deleteControl.addEventListener("click", event => {
+            event.stopPropagation();
+            selectPhoto(photo.id);
+            removePhoto();
+        });
+        element.append(deleteControl);
         positionPhoto(element, photo);
         element.classList.toggle("selected", photo.id === selectedPhoto && !preview);
         element.addEventListener("pointerdown", event => beginPhotoGesture(event, photo, element));
@@ -283,6 +303,10 @@
         image.style.top = `${(photo.imageY - photo.y) / photo.height * 100}%`;
         image.style.width = `${photo.imageWidth / photo.width * 100}%`;
         image.style.height = `${photo.imageHeight / photo.height * 100}%`;
+        image.style.transform = `rotate(${photo.imageRotation || 0}deg) scale(${imageCoverScale(photo)})`;
+    }
+
+    function imageCoverScale(photo) {
         const radians = (photo.imageRotation || 0) * Math.PI / 180;
         const cosine = Math.cos(radians);
         const sine = Math.sin(radians);
@@ -298,7 +322,7 @@
                     Math.abs(-sine * dx + cosine * dy) * 2 / photo.imageHeight);
             }
         }
-        image.style.transform = `rotate(${photo.imageRotation || 0}deg) scale(${scale})`;
+        return scale;
     }
 
     function createPage(monthIndex) {
@@ -469,10 +493,10 @@
             : null;
         const rotating = event.target.classList.contains("rotate-handle");
         const rotatingImage = event.target.classList.contains("image-rotate-handle");
-        const cropEdge = event.target.classList.contains("crop-handle")
-            ? [...event.target.classList].find(name => name.startsWith("crop-") && name !== "crop-handle").slice(5)
-            : null;
-        const panning = event.shiftKey && !rotating && !rotatingImage && !resizeCorner && !cropEdge;
+        const zooming = (event.shiftKey || event.target.classList.contains("photo-zoom"))
+            && !rotating && !rotatingImage && !resizeCorner;
+        const panning = (event.ctrlKey || event.target.classList.contains("photo-pan"))
+            && !zooming && !rotating && !rotatingImage && !resizeCorner;
         const center = element.getBoundingClientRect();
         const centerX = center.x + center.width / 2;
         const centerY = center.y + center.height / 2;
@@ -492,10 +516,10 @@
             } else if (rotatingImage) {
                 const currentAngle = Math.atan2(pointer.clientY - centerY, pointer.clientX - centerX);
                 photo.imageRotation = (Math.round((start.photo.imageRotation || 0) + (currentAngle - initialAngle) * 180 / Math.PI) + 360) % 360;
-            } else if (cropEdge) {
-                cropPhotoEdge(photo, start.photo, cropEdge, dx, dy, angle, area);
             } else if (resizeCorner) {
                 resizePhoto(photo, start.photo, resizeCorner, dx, dy);
+            } else if (zooming) {
+                zoomPhotoImage(photo, start.photo, screenDy);
             } else if (panning) {
                 photo.imageX = clamp(start.photo.imageX + dx, photo.x + photo.width - photo.imageWidth, photo.x);
                 photo.imageY = clamp(start.photo.imageY + dy, photo.y + photo.height - photo.imageHeight, photo.y);
@@ -639,28 +663,18 @@
         photo.imageHeight = initial.imageHeight * scale;
     }
 
-    function cropPhotoEdge(photo, initial, edge, dx, dy, angle, area) {
-        if (edge === "left" || edge === "right") {
-            const delta = edge === "left"
-                ? clamp(dx, Math.max(0, initial.imageX) - initial.x, initial.width - 1)
-                : clamp(dx, 1 - initial.width,
-                    Math.min(100, initial.imageX + initial.imageWidth) - initial.x - initial.width);
-            photo.width = initial.width + (edge === "left" ? -delta : delta);
-            photo.x = clamp(initial.x + delta * (Math.cos(angle) + (edge === "left" ? 1 : -1)) / 2,
-                Math.max(0, initial.imageX), Math.min(100 - photo.width, initial.imageX + initial.imageWidth - photo.width));
-            photo.y = clamp(initial.y + delta * area.width / area.height * Math.sin(angle) / 2,
-                Math.max(0, initial.imageY), Math.min(100 - photo.height, initial.imageY + initial.imageHeight - photo.height));
-        } else {
-            const delta = edge === "top"
-                ? clamp(dy, Math.max(0, initial.imageY) - initial.y, initial.height - 1)
-                : clamp(dy, 1 - initial.height,
-                    Math.min(100, initial.imageY + initial.imageHeight) - initial.y - initial.height);
-            photo.height = initial.height + (edge === "top" ? -delta : delta);
-            photo.x = clamp(initial.x - delta * area.height / area.width * Math.sin(angle) / 2,
-                Math.max(0, initial.imageX), Math.min(100 - photo.width, initial.imageX + initial.imageWidth - photo.width));
-            photo.y = clamp(initial.y + delta * (Math.cos(angle) + (edge === "top" ? 1 : -1)) / 2,
-                Math.max(0, initial.imageY), Math.min(100 - photo.height, initial.imageY + initial.imageHeight - photo.height));
-        }
+    function zoomPhotoImage(photo, initial, screenDy) {
+        const scale = clamp(imageCoverScale(initial) * Math.exp(-screenDy / 180),
+            Math.max(photo.width / initial.imageWidth, photo.height / initial.imageHeight),
+            Math.min(10000 / initial.imageWidth, 10000 / initial.imageHeight));
+        const centerX = photo.x + photo.width / 2;
+        const centerY = photo.y + photo.height / 2;
+        photo.imageWidth = initial.imageWidth * scale;
+        photo.imageHeight = initial.imageHeight * scale;
+        photo.imageX = clamp(centerX + (initial.imageX - centerX) * scale,
+            photo.x + photo.width - photo.imageWidth, photo.x);
+        photo.imageY = clamp(centerY + (initial.imageY - centerY) * scale,
+            photo.y + photo.height - photo.imageHeight, photo.y);
     }
 
     function removePhoto() {
@@ -812,6 +826,7 @@
         releaseImages();
         images = loaded;
         project = parsed;
+        month = 0;
         folder = chosen;
         selectedPhoto = null;
         undoStack = [];
@@ -938,6 +953,7 @@
         releaseImages();
         images = new Map();
         project = model.blankProject();
+        month = 0;
         folder = null;
         selectedPhoto = null;
         undoStack = [];

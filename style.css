@@ -109,7 +109,7 @@ body.photo-help-visible #status.error { bottom: 60px; }
 .photo-viewport { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .photo img { position: absolute; max-width: none; pointer-events: none; transform-origin: center; }
 .photo.selected { outline: 2px solid #1262ad; }
-.rotate-handle, .image-rotate-handle, .crop-handle, .resize-handle {
+.rotate-handle, .image-rotate-handle, .resize-handle {
     position: absolute;
     width: 15px;
     height: 15px;
@@ -140,11 +140,27 @@ body.photo-help-visible #status.error { bottom: 60px; }
     background: #df8c17;
 }
 .photo.selected .image-rotate-handle { display: block; }
-.photo.selected .crop-handle { display: block; background: #df8c17; }
-.crop-top { top: -7px; left: calc(50% - 7px); cursor: ns-resize; }
-.crop-bottom { bottom: -7px; left: calc(50% - 7px); cursor: ns-resize; }
-.crop-left { left: -7px; top: calc(50% - 7px); cursor: ew-resize; }
-.crop-right { right: -7px; top: calc(50% - 7px); cursor: ew-resize; }
+.photo-overlay {
+    position: absolute;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 27px;
+    height: 27px;
+    padding: 0;
+    border: 1px solid #735500;
+    border-radius: 5px;
+    background: rgb(255 210 45 / 80%);
+    color: #332600;
+    font: bold 22px/1 sans-serif;
+    box-sizing: border-box;
+    user-select: none;
+}
+.photo.selected .photo-overlay { display: flex; }
+.photo-zoom { top: 10px; left: 10px; cursor: ns-resize; }
+.photo-pan { top: 10px; right: 10px; cursor: move; }
+.photo-delete { right: 10px; bottom: 10px; cursor: pointer; }
+.photo-delete:hover, .photo-delete:focus-visible { background: #ffe580; }
 .resize-top-left { top: -7px; left: -7px; cursor: nwse-resize; }
 .resize-top-right { top: -7px; right: -7px; cursor: nesw-resize; }
 .resize-bottom-left { bottom: -7px; left: -7px; cursor: nesw-resize; }
@@ -279,5 +295,5 @@ dialog input, dialog select { padding: 6px; }
         line-height: 1.1;
     }
     .photo.selected { outline: 0; }
-    .resize-handle, .rotate-handle, .image-rotate-handle, .crop-handle { display: none !important; }
+    .resize-handle, .rotate-handle, .image-rotate-handle, .photo-overlay { display: none !important; }
 }
