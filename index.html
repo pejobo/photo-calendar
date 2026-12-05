@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Photo Calendar</title>
+    <link rel="stylesheet" href="style.css">
+    <script defer src="model.js"></script>
+    <script defer src="app.js"></script>
+</head>
+<body>
+    <header class="toolbar" aria-label="Calendar tools">
+        <span id="project-name">Untitled project</span>
+        <div class="toolbar-group">
+            <button id="new" type="button" aria-label="New project" title="New project">✚</button>
+            <button id="open" type="button" aria-label="Open project folder" title="Open project folder">📂</button>
+            <button id="save" type="button" aria-label="Save project" title="Save project">💾</button>
+            <button id="save-as" type="button" aria-label="Save project as" title="Save project as">Save as</button>
+            <button id="settings" type="button" aria-label="Settings" title="Settings">⚙</button>
+            <button id="texts" type="button" title="Manage calendar texts">Text</button>
+            <button id="undo" type="button" aria-label="Undo" title="Undo">↶</button>
+            <button id="redo" type="button" aria-label="Redo" title="Redo">↷</button>
+        </div>
+        <div class="toolbar-group">
+            <button id="previous" type="button" aria-label="Previous month" title="Previous month">‹</button>
+            <span id="current-month" aria-live="polite"></span>
+            <button id="next" type="button" aria-label="Next month" title="Next month">›</button>
+        </div>
+        <div class="toolbar-group">
+            <button id="zoom-out" type="button" aria-label="Zoom out" title="Zoom out">−</button>
+            <span id="zoom-label">75%</span>
+            <button id="zoom-in" type="button" aria-label="Zoom in" title="Zoom in">＋</button>
+            <button id="preview" type="button" aria-label="Show print preview" title="Show print preview">▦</button>
+            <button id="print" type="button" aria-label="Print calendar" title="Print calendar">⎙</button>
+        </div>
+    </header>
+    <p id="status" role="status" aria-live="polite"></p>
+    <p id="photo-help" hidden>Drag to move. Blue corners resize; orange edges crop; top handle rotates the frame, bottom orange handle rotates the image. Shift+drag repositions the image. Right-click for more actions.</p>
+    <div id="photo-menu" role="menu" hidden>
+        <button id="layer-up" type="button" role="menuitem">Move up one level</button>
+        <button id="layer-down" type="button" role="menuitem">Move down one level</button>
+        <button id="layer-top" type="button" role="menuitem">Move to top</button>
+        <button id="layer-bottom" type="button" role="menuitem">Move to background</button>
+        <button id="remove-photo" type="button" role="menuitem">Remove photo</button>
+    </div>
+    <main id="workspace">
+        <div id="pages"></div>
+    </main>
+    <dialog id="settings-dialog">
+        <form id="settings-form" method="dialog">
+            <h2>Page settings</h2>
+            <label>Year <input name="year" type="number" min="1900" max="9999" required></label>
+            <label>Language <select name="language"><option value="de">Deutsch</option><option value="en">English</option></select></label>
+            <label>Border inset (mm) <input name="inset" type="number" min="0" max="25" step="0.5" required></label>
+            <label class="checkbox-label"><input name="showYear" type="checkbox" checked> Show year in month headings</label>
+            <label class="checkbox-label"><input name="showFullDayNames" type="checkbox" checked> Show full day names</label>
+            <div class="dialog-actions">
+                <button type="button" id="cancel-settings">Cancel</button>
+                <button type="submit">Apply</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="texts-dialog" aria-label="Calendar texts">
+        <div class="texts-heading">
+            <h2>Calendar texts</h2>
+            <button id="text-undo" type="button" aria-label="Undo text change" title="Undo" disabled>↶</button>
+            <button id="text-redo" type="button" aria-label="Redo text change" title="Redo" disabled>↷</button>
+            <button id="close-texts" type="button" aria-label="Close calendar texts" title="Close">✕</button>
+        </div>
+        <div class="text-columns" aria-hidden="true"><span>Date</span><span>Text</span></div>
+        <div id="text-list"></div>
+        <form id="text-form" class="text-entry" aria-label="Add calendar text">
+            <select name="month" aria-label="Month for new text" required></select>
+            <input name="day" type="number" min="1" max="31" aria-label="Day for new text" placeholder="Day" required>
+            <textarea name="text" maxlength="40" rows="2" aria-label="New text" placeholder="Text" required></textarea>
+            <button type="submit">Add</button>
+        </form>
+        <p id="text-error" role="alert"></p>
+    </dialog>
+</body>
+</html>

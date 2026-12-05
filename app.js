@@ -1,0 +1,971 @@
+"use strict";
+
+(function () {
+    const model = globalThis.PhotoCalendarModel;
+    const elements = {
+        pages: document.querySelector("#pages"),
+        status: document.querySelector("#status"),
+        photoHelp: document.querySelector("#photo-help"),
+        photoMenu: document.querySelector("#photo-menu"),
+        workspace: document.querySelector("#workspace"),
+        projectName: document.querySelector("#project-name"),
+        currentMonth: document.querySelector("#current-month"),
+        zoomLabel: document.querySelector("#zoom-label"),
+        undo: document.querySelector("#undo"),
+        redo: document.querySelector("#redo"),
+        settingsDialog: document.querySelector("#settings-dialog"),
+        settingsForm: document.querySelector("#settings-form"),
+        textsDialog: document.querySelector("#texts-dialog"),
+        textList: document.querySelector("#text-list"),
+        textForm: document.querySelector("#text-form"),
+        textError: document.querySelector("#text-error")
+    };
+    const imageTypes = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
+    let project = model.blankProject();
+    let folder = null;
+    let images = new Map();
+    let month = new Date().getMonth();
+    let zoom = .75;
+    let preview = false;
+    let selectedPhoto = null;
+    let undoStack = [];
+    let redoStack = [];
+    let savedProject = snapshot();
+    let busy = false;
+
+    function isDirty() {
+        return JSON.stringify(project) !== JSON.stringify(savedProject);
+    }
+
+    function showStatus(message, error = false, cause) {
+        elements.status.textContent = message;
+        elements.status.classList.toggle("error", error);
+        if (error) logError(message, cause);
+    }
+
+    function logError(message, cause) {
+        const detail = message.startsWith("Invalid note:") ? "Invalid note key or text."
+            : /^Invalid photo \d+:/.test(message) || message.startsWith("Invalid year,") || !cause
+                ? message : "File operation failed; see the in-app status for details.";
+        console.error("Photo Calendar error:", detail, cause ? { type: cause.name, underlyingType: cause.cause?.name } : "");
+    }
+
+    function showTextError(message, cause) {
+        elements.textError.textContent = message;
+        logError(message, cause);
+    }
+
+    function updateControls() {
+        document.querySelectorAll(".toolbar button").forEach(button => { button.disabled = busy; });
+        elements.undo.disabled = busy || undoStack.length === 0;
+        elements.redo.disabled = busy || redoStack.length === 0;
+        document.getElementById("text-undo").disabled = busy || undoStack.length === 0;
+        document.getElementById("text-redo").disabled = busy || redoStack.length === 0;
+        elements.currentMonth.textContent = new Intl.DateTimeFormat(project.language, { month: "long", year: "numeric" })
+            .format(new Date(project.year, month, 1));
+        elements.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+        elements.pages.style.setProperty("--preview-scale", zoom * .35 / .75);
+        elements.projectName.textContent = `${folder ? folder.name : "Untitled project"}${isDirty() ? " *" : ""}`;
+        document.getElementById("preview").setAttribute("aria-label", preview ? "Back to editor" : "Show print preview");
+        document.getElementById("preview").title = preview ? "Back to editor" : "Show print preview";
+    }
+
+    function snapshot() {
+        return structuredClone(project);
+    }
+
+    function record(before) {
+        if (JSON.stringify(before) === JSON.stringify(project)) return;
+        undoStack.push(before);
+        redoStack = [];
+        updateControls();
+    }
+
+    function noteKey(monthIndex, day) {
+        return `${String(monthIndex + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+
+    function monthOptions(select, selectedMonth) {
+        select.replaceChildren(...Array.from({ length: 12 }, (_, index) => {
+            const option = document.createElement("option");
+            option.value = index;
+            option.textContent = new Intl.DateTimeFormat(project.language, { month: "long" })
+                .format(new Date(project.year, index, 1));
+            return option;
+        }));
+        select.value = String(selectedMonth);
+    }
+
+    function saveTextEntry(originalKey, monthValue, dayValue, text) {
+        const monthIndex = Number(monthValue);
+        const day = Number(dayValue);
+        if (!Number.isInteger(monthIndex) || monthIndex < 0 || monthIndex > 11 ||
+            !Number.isInteger(day) || day < 1 || day > model.daysInMonth(2000, monthIndex)) {
+            showTextError("Enter a valid month and day (February 29 is allowed).");
+            return null;
+        }
+        if (!text.trim()) {
+            showTextError("Enter text, or use Delete to remove an existing entry.");
+            return null;
+        }
+        const key = noteKey(monthIndex, day);
+        if (key !== originalKey && Object.hasOwn(project.notes, key)) {
+            showTextError("A text already exists for this date. Edit that entry instead.");
+            return null;
+        }
+        const notes = { ...project.notes };
+        if (originalKey) delete notes[originalKey];
+        notes[key] = text;
+        try {
+            model.validateProject({ ...project, notes });
+        } catch (error) {
+            showTextError(error.message, error);
+            return null;
+        }
+        const before = snapshot();
+        project.notes = notes;
+        record(before);
+        render();
+        elements.textError.textContent = "";
+        if (key !== originalKey) renderTextList();
+        return key;
+    }
+
+    function renderTextList() {
+        const scrollTop = elements.textList.scrollTop;
+        elements.textList.replaceChildren();
+        const entries = Object.entries(project.notes).sort(([first], [second]) => first.localeCompare(second));
+        for (const [key, text] of entries) {
+            const [monthNumber, day] = key.split("-").map(Number);
+            const row = document.createElement("div");
+            row.className = "text-entry";
+            row.dataset.key = key;
+            const monthSelect = document.createElement("select");
+            monthOptions(monthSelect, monthNumber - 1);
+            monthSelect.setAttribute("aria-label", `Month for ${key}`);
+            const dayInput = document.createElement("input");
+            dayInput.type = "number";
+            dayInput.min = 1;
+            dayInput.max = 31;
+            dayInput.value = day;
+            dayInput.setAttribute("aria-label", `Day for ${key}`);
+            const textInput = document.createElement("textarea");
+            textInput.maxLength = 40;
+            textInput.rows = 2;
+            textInput.value = text;
+            textInput.setAttribute("aria-label", `Text for ${key}`);
+            const save = () => saveTextEntry(key, monthSelect.value, dayInput.value, textInput.value);
+            monthSelect.addEventListener("change", save);
+            dayInput.addEventListener("change", save);
+            textInput.addEventListener("change", save);
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.textContent = "Delete";
+            remove.setAttribute("aria-label", `Delete text for ${key}`);
+            remove.addEventListener("click", () => {
+                const before = snapshot();
+                delete project.notes[key];
+                record(before);
+                render();
+                renderTextList();
+                elements.textError.textContent = "";
+            });
+            row.append(monthSelect, dayInput, textInput, remove);
+            elements.textList.append(row);
+        }
+        elements.textList.scrollTop = scrollTop;
+    }
+
+    function photoElement(photo) {
+        const element = document.createElement("div");
+        element.className = "photo";
+        element.dataset.id = photo.id;
+        element.tabIndex = 0;
+        element.setAttribute("role", "button");
+        element.setAttribute("aria-pressed", photo.id === selectedPhoto);
+        element.setAttribute("aria-label", `Photo in ${new Intl.DateTimeFormat(project.language, { month: "long" }).format(new Date(project.year, photo.month, 1))}. Shift and drag to reposition the image inside the crop.`);
+        const image = document.createElement("img");
+        image.src = images.get(photo.id).url;
+        image.alt = "";
+        image.draggable = false;
+        const viewport = document.createElement("div");
+        viewport.className = "photo-viewport";
+        viewport.append(image);
+        element.append(viewport);
+        for (const corner of ["top-left", "top-right", "bottom-left", "bottom-right"]) {
+            const handle = document.createElement("span");
+            handle.className = `resize-handle resize-${corner}`;
+            element.append(handle);
+        }
+        const rotation = document.createElement("span");
+        rotation.className = "rotate-handle";
+        element.append(rotation);
+        const imageRotation = document.createElement("span");
+        imageRotation.className = "image-rotate-handle";
+        element.append(imageRotation);
+        for (const edge of ["top", "right", "bottom", "left"]) {
+            const cropHandle = document.createElement("span");
+            cropHandle.className = `crop-handle crop-${edge}`;
+            element.append(cropHandle);
+        }
+        positionPhoto(element, photo);
+        element.classList.toggle("selected", photo.id === selectedPhoto && !preview);
+        element.addEventListener("pointerdown", event => beginPhotoGesture(event, photo, element));
+        element.addEventListener("pointerenter", () => {
+            if (!preview && !busy) {
+                elements.photoHelp.hidden = false;
+                document.body.classList.add("photo-help-visible");
+            }
+        });
+        element.addEventListener("pointerleave", hidePhotoHelp);
+        element.addEventListener("contextmenu", event => {
+            if (preview || busy) return;
+            event.preventDefault();
+            selectPhoto(photo.id);
+            const ordered = orderedPhotos(photo.month);
+            const position = ordered.findIndex(item => item.id === photo.id);
+            document.getElementById("layer-up").disabled = position === ordered.length - 1;
+            document.getElementById("layer-top").disabled = position === ordered.length - 1;
+            document.getElementById("layer-down").disabled = position === 0;
+            document.getElementById("layer-bottom").disabled = position === 0;
+            elements.photoMenu.hidden = false;
+            const { width, height } = elements.photoMenu.getBoundingClientRect();
+            elements.photoMenu.style.left = `${clamp(event.clientX, 0, window.innerWidth - width)}px`;
+            elements.photoMenu.style.top = `${clamp(event.clientY, 0, window.innerHeight - height)}px`;
+            elements.photoMenu.querySelector("button:not(:disabled)").focus();
+        });
+        element.addEventListener("click", () => selectPhoto(photo.id));
+        element.addEventListener("keydown", event => {
+            if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                selectPhoto(photo.id);
+                return;
+            }
+            if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Delete", "Backspace"].includes(event.key)) return;
+            event.preventDefault();
+            selectPhoto(photo.id);
+            if (event.key === "Delete" || event.key === "Backspace") {
+                removePhoto();
+                return;
+            }
+            const before = snapshot();
+            const step = event.shiftKey ? 5 : 1;
+            const direction = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+            const [dx, dy] = direction[event.key];
+            const x = clamp(photo.x + dx, 0, 100 - photo.width);
+            const y = clamp(photo.y + dy, 0, 100 - photo.height);
+            photo.imageX += x - photo.x;
+            photo.imageY += y - photo.y;
+            photo.x = x;
+            photo.y = y;
+            positionPhoto(element, photo);
+            record(before);
+        });
+        return element;
+    }
+
+    function positionPhoto(element, photo) {
+        element.style.left = `${photo.x}%`;
+        element.style.top = `${photo.y}%`;
+        element.style.width = `${photo.width}%`;
+        element.style.height = `${photo.height}%`;
+        element.style.transform = `rotate(${photo.rotation}deg)`;
+        element.style.zIndex = photo.z;
+        const image = element.querySelector("img");
+        image.style.left = `${(photo.imageX - photo.x) / photo.width * 100}%`;
+        image.style.top = `${(photo.imageY - photo.y) / photo.height * 100}%`;
+        image.style.width = `${photo.imageWidth / photo.width * 100}%`;
+        image.style.height = `${photo.imageHeight / photo.height * 100}%`;
+        const radians = (photo.imageRotation || 0) * Math.PI / 180;
+        const cosine = Math.cos(radians);
+        const sine = Math.sin(radians);
+        const centerX = photo.imageX + photo.imageWidth / 2;
+        const centerY = photo.imageY + photo.imageHeight / 2;
+        let scale = 1;
+        for (const x of [photo.x, photo.x + photo.width]) {
+            for (const y of [photo.y, photo.y + photo.height]) {
+                const dx = x - centerX;
+                const dy = y - centerY;
+                scale = Math.max(scale,
+                    Math.abs(cosine * dx + sine * dy) * 2 / photo.imageWidth,
+                    Math.abs(-sine * dx + cosine * dy) * 2 / photo.imageHeight);
+            }
+        }
+        image.style.transform = `rotate(${photo.imageRotation || 0}deg) scale(${scale})`;
+    }
+
+    function createPage(monthIndex) {
+        const frame = document.createElement("div");
+        frame.className = `page-frame${monthIndex === month ? " active" : ""}`;
+        frame.style.setProperty("--editor-scale", zoom);
+        const page = document.createElement("section");
+        page.className = `page${monthIndex === month ? " active" : ""}`;
+        page.dataset.month = monthIndex;
+        page.style.setProperty("--inset", `${project.inset}mm`);
+        page.setAttribute("aria-label", new Intl.DateTimeFormat(project.language, { month: "long", year: "numeric" })
+            .format(new Date(project.year, monthIndex, 1)));
+        const content = document.createElement("div");
+        content.className = "page-content";
+        const photoArea = document.createElement("div");
+        photoArea.className = "photo-area";
+        photoArea.setAttribute("aria-label", "Drop photos here");
+        photoArea.addEventListener("dragover", event => {
+            if (event.dataTransfer.types.includes("Files")) {
+                event.preventDefault();
+                photoArea.classList.add("drag-over");
+            }
+        });
+        photoArea.addEventListener("dragleave", () => photoArea.classList.remove("drag-over"));
+        photoArea.addEventListener("drop", event => {
+            event.preventDefault();
+            photoArea.classList.remove("drag-over");
+            if (!preview) runTask(() => importPhotos(Array.from(event.dataTransfer.files), monthIndex));
+        });
+        photoArea.addEventListener("pointerdown", event => {
+            if (event.target === photoArea) selectPhoto(null);
+        });
+        for (const photo of project.photos.filter(item => item.month === monthIndex)) {
+            photoArea.append(photoElement(photo));
+        }
+        const calendar = document.createElement("div");
+        calendar.className = "calendar";
+        const title = document.createElement("h2");
+        title.className = "month-title";
+        title.textContent = new Intl.DateTimeFormat(project.language, {
+            month: "long", ...(project.showYear ? { year: "numeric" } : {})
+        }).format(new Date(project.year, monthIndex, 1));
+        const grid = document.createElement("div");
+        grid.className = "calendar-grid";
+        const formatter = new Intl.DateTimeFormat(project.language, { weekday: project.showFullDayNames ? "long" : "short" });
+        const sunday = new Date(2023, 0, 1);
+        const weekStart = project.language === "de" ? 1 : 0;
+        for (let column = 0; column < 7; column++) {
+            const heading = document.createElement("div");
+            heading.className = "weekday";
+            heading.textContent = formatter.format(new Date(2023, 0, sunday.getDate() + (column + weekStart) % 7));
+            grid.append(heading);
+        }
+        const rows = model.weekRows(project.year, monthIndex, project.language);
+        grid.style.gridTemplateRows = `min-content repeat(${rows}, minmax(0, 1fr))`;
+        const offset = model.firstDayOffset(project.year, monthIndex, project.language);
+        const count = model.daysInMonth(project.year, monthIndex);
+        for (let cell = 0; cell < rows * 7; cell++) {
+            const day = cell - offset + 1;
+            const wrapper = document.createElement("div");
+            if (day < 1 || day > count) {
+                wrapper.className = "empty-day";
+            } else {
+                wrapper.className = "day";
+                const number = document.createElement("span");
+                number.className = "day-number";
+                number.textContent = day;
+                const note = document.createElement("textarea");
+                const key = noteKey(monthIndex, day);
+                note.value = project.notes[key] || "";
+                note.maxLength = 40;
+                note.setAttribute("aria-label", `${title.textContent} ${day} note`);
+                const printedNote = document.createElement("div");
+                printedNote.className = "printed-note";
+                printedNote.textContent = note.value;
+                let before;
+                note.addEventListener("focus", () => { before = snapshot(); });
+                note.addEventListener("input", () => {
+                    if (note.value.split("\n").length > 3) {
+                        note.value = note.value.split("\n").slice(0, 3).join("\n");
+                        showStatus("Notes can contain at most three lines.", true);
+                    }
+                    if (note.value) project.notes[key] = note.value;
+                    else delete project.notes[key];
+                    printedNote.textContent = note.value;
+                    updateControls();
+                });
+                note.addEventListener("blur", () => {
+                    if (before) record(before);
+                    before = null;
+                });
+                wrapper.append(number, note, printedNote);
+            }
+            grid.append(wrapper);
+        }
+        calendar.append(title, grid);
+        content.append(photoArea, calendar);
+        page.append(content);
+        page.addEventListener("click", () => {
+            if (preview) {
+                month = monthIndex;
+                setPreview(false);
+            }
+        });
+        frame.append(page);
+        return frame;
+    }
+
+    function render() {
+        closePhotoMenu();
+        hidePhotoHelp();
+        elements.pages.replaceChildren(...Array.from({ length: 12 }, (_, index) => createPage(index)));
+        updateControls();
+    }
+
+    function hidePhotoHelp() {
+        elements.photoHelp.hidden = true;
+        document.body.classList.remove("photo-help-visible");
+    }
+
+    function closePhotoMenu() {
+        elements.photoMenu.hidden = true;
+    }
+
+    function selectPhoto(id) {
+        selectedPhoto = id;
+        document.querySelectorAll(".photo").forEach(element => {
+            element.classList.toggle("selected", element.dataset.id === id && !preview);
+            element.setAttribute("aria-pressed", element.dataset.id === id && !preview);
+        });
+        updateControls();
+    }
+
+    function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    function beginPhotoGesture(event, photo, element) {
+        if (preview || event.button !== 0) return;
+        event.preventDefault();
+        selectPhoto(photo.id);
+        const area = element.parentElement.getBoundingClientRect();
+        const before = snapshot();
+        const start = { x: event.clientX, y: event.clientY, photo: { ...photo } };
+        const resizeCorner = event.target.classList.contains("resize-handle")
+            ? [...event.target.classList].find(name => name.startsWith("resize-") && name !== "resize-handle").slice(7)
+            : null;
+        const rotating = event.target.classList.contains("rotate-handle");
+        const rotatingImage = event.target.classList.contains("image-rotate-handle");
+        const cropEdge = event.target.classList.contains("crop-handle")
+            ? [...event.target.classList].find(name => name.startsWith("crop-") && name !== "crop-handle").slice(5)
+            : null;
+        const panning = event.shiftKey && !rotating && !rotatingImage && !resizeCorner && !cropEdge;
+        const center = element.getBoundingClientRect();
+        const centerX = center.x + center.width / 2;
+        const centerY = center.y + center.height / 2;
+        const initialAngle = Math.atan2(start.y - centerY, start.x - centerX);
+        const angle = start.photo.rotation * Math.PI / 180;
+        element.setPointerCapture(event.pointerId);
+        function move(pointer) {
+            const screenDx = pointer.clientX - start.x;
+            const screenDy = pointer.clientY - start.y;
+            const localDx = Math.cos(angle) * screenDx + Math.sin(angle) * screenDy;
+            const localDy = -Math.sin(angle) * screenDx + Math.cos(angle) * screenDy;
+            const dx = localDx / area.width * 100;
+            const dy = localDy / area.height * 100;
+            if (rotating) {
+                const currentAngle = Math.atan2(pointer.clientY - centerY, pointer.clientX - centerX);
+                photo.rotation = (Math.round(start.photo.rotation + (currentAngle - initialAngle) * 180 / Math.PI) + 360) % 360;
+            } else if (rotatingImage) {
+                const currentAngle = Math.atan2(pointer.clientY - centerY, pointer.clientX - centerX);
+                photo.imageRotation = (Math.round((start.photo.imageRotation || 0) + (currentAngle - initialAngle) * 180 / Math.PI) + 360) % 360;
+            } else if (cropEdge) {
+                cropPhotoEdge(photo, start.photo, cropEdge, dx, dy, angle, area);
+            } else if (resizeCorner) {
+                resizePhoto(photo, start.photo, resizeCorner, dx, dy);
+            } else if (panning) {
+                photo.imageX = clamp(start.photo.imageX + dx, photo.x + photo.width - photo.imageWidth, photo.x);
+                photo.imageY = clamp(start.photo.imageY + dy, photo.y + photo.height - photo.imageHeight, photo.y);
+            } else {
+                photo.x = clamp(start.photo.x + screenDx / area.width * 100, 0, 100 - photo.width);
+                photo.y = clamp(start.photo.y + screenDy / area.height * 100, 0, 100 - photo.height);
+                photo.imageX = start.photo.imageX + photo.x - start.photo.x;
+                photo.imageY = start.photo.imageY + photo.y - start.photo.y;
+            }
+            positionPhoto(element, photo);
+        }
+        function end(pointer) {
+            element.removeEventListener("pointermove", move);
+            element.removeEventListener("pointerup", end);
+            element.removeEventListener("pointercancel", cancel);
+            if (element.hasPointerCapture(pointer.pointerId)) element.releasePointerCapture(pointer.pointerId);
+            try {
+                model.validateProject(project);
+            } catch (error) {
+                Object.assign(photo, start.photo);
+                positionPhoto(element, photo);
+                showStatus(error.message, true, error);
+                return;
+            }
+            record(before);
+        }
+        function cancel(pointer) {
+            Object.assign(photo, start.photo);
+            positionPhoto(element, photo);
+            element.removeEventListener("pointermove", move);
+            element.removeEventListener("pointerup", end);
+            element.removeEventListener("pointercancel", cancel);
+            if (element.hasPointerCapture(pointer.pointerId)) element.releasePointerCapture(pointer.pointerId);
+        }
+        element.addEventListener("pointermove", move);
+        element.addEventListener("pointerup", end);
+        element.addEventListener("pointercancel", cancel);
+    }
+
+    function resizePhoto(photo, initial, corner, dx, dy) {
+        const left = corner.endsWith("left");
+        const top = corner.startsWith("top");
+        const horizontal = (left ? -dx : dx) / initial.width;
+        const vertical = (top ? -dy : dy) / initial.height;
+        const anchorX = initial.x + (left ? initial.width : 0);
+        const anchorY = initial.y + (top ? initial.height : 0);
+        const maxWidth = left ? anchorX : 100 - anchorX;
+        const maxHeight = top ? anchorY : 100 - anchorY;
+        const scale = clamp(1 + (Math.abs(horizontal) > Math.abs(vertical) ? horizontal : vertical),
+            Math.max(1 / initial.width, 1 / initial.height),
+            Math.min(maxWidth / initial.width, maxHeight / initial.height));
+        photo.width = initial.width * scale;
+        photo.height = initial.height * scale;
+        photo.x = left ? anchorX - photo.width : anchorX;
+        photo.y = top ? anchorY - photo.height : anchorY;
+        photo.imageX = anchorX + (initial.imageX - anchorX) * scale;
+        photo.imageY = anchorY + (initial.imageY - anchorY) * scale;
+        photo.imageWidth = initial.imageWidth * scale;
+        photo.imageHeight = initial.imageHeight * scale;
+    }
+
+    function cropPhotoEdge(photo, initial, edge, dx, dy, angle, area) {
+        if (edge === "left" || edge === "right") {
+            const delta = edge === "left"
+                ? clamp(dx, Math.max(0, initial.imageX) - initial.x, initial.width - 1)
+                : clamp(dx, 1 - initial.width,
+                    Math.min(100, initial.imageX + initial.imageWidth) - initial.x - initial.width);
+            photo.width = initial.width + (edge === "left" ? -delta : delta);
+            photo.x = clamp(initial.x + delta * (Math.cos(angle) + (edge === "left" ? 1 : -1)) / 2,
+                Math.max(0, initial.imageX), Math.min(100 - photo.width, initial.imageX + initial.imageWidth - photo.width));
+            photo.y = clamp(initial.y + delta * area.width / area.height * Math.sin(angle) / 2,
+                Math.max(0, initial.imageY), Math.min(100 - photo.height, initial.imageY + initial.imageHeight - photo.height));
+        } else {
+            const delta = edge === "top"
+                ? clamp(dy, Math.max(0, initial.imageY) - initial.y, initial.height - 1)
+                : clamp(dy, 1 - initial.height,
+                    Math.min(100, initial.imageY + initial.imageHeight) - initial.y - initial.height);
+            photo.height = initial.height + (edge === "top" ? -delta : delta);
+            photo.x = clamp(initial.x - delta * area.height / area.width * Math.sin(angle) / 2,
+                Math.max(0, initial.imageX), Math.min(100 - photo.width, initial.imageX + initial.imageWidth - photo.width));
+            photo.y = clamp(initial.y + delta * (Math.cos(angle) + (edge === "top" ? 1 : -1)) / 2,
+                Math.max(0, initial.imageY), Math.min(100 - photo.height, initial.imageY + initial.imageHeight - photo.height));
+        }
+    }
+
+    function removePhoto() {
+        if (!selectedPhoto) return;
+        const before = snapshot();
+        project.photos = project.photos.filter(photo => photo.id !== selectedPhoto);
+        selectedPhoto = null;
+        record(before);
+        render();
+    }
+
+    function orderedPhotos(monthIndex) {
+        return project.photos.filter(photo => photo.month === monthIndex).sort((a, b) => a.z - b.z);
+    }
+
+    function movePhotoLayer(direction) {
+        const photo = project.photos.find(item => item.id === selectedPhoto);
+        if (!photo) return;
+        const ordered = orderedPhotos(photo.month);
+        const from = ordered.indexOf(photo);
+        const to = direction === "up" ? Math.min(from + 1, ordered.length - 1)
+            : direction === "down" ? Math.max(from - 1, 0)
+                : direction === "top" ? ordered.length - 1 : 0;
+        closePhotoMenu();
+        if (from === to) return;
+        const before = snapshot();
+        ordered.splice(from, 1);
+        ordered.splice(to, 0, photo);
+        ordered.forEach((item, index) => { item.z = index + 1; });
+        record(before);
+        render();
+    }
+
+    async function checkedImage(file) {
+        if (!Object.hasOwn(imageTypes, file.type)) throw new Error(`Unsupported photo format: ${file.name}. Use JPEG, PNG, WebP, or GIF.`);
+        try {
+            const bitmap = await createImageBitmap(file);
+            const dimensions = { width: bitmap.width, height: bitmap.height };
+            bitmap.close();
+            return dimensions;
+        } catch (error) {
+            throw new Error(`Cannot read photo: ${file.name}.`, { cause: error });
+        }
+    }
+
+    async function importPhotos(files, targetMonth) {
+        if (files.length === 0) return;
+        const pending = [];
+        try {
+            for (const file of files) {
+                let localFile;
+                try {
+                    localFile = new File([await file.arrayBuffer()], file.name, { type: file.type });
+                } catch (error) {
+                    throw new Error(`Cannot import photo ${file.name}: ${error.message}`, { cause: error });
+                }
+                const dimensions = await checkedImage(localFile);
+                const id = crypto.randomUUID();
+                const photo = model.fitPhotoToImage({
+                    id, path: `images/${id}.${imageTypes[file.type]}`, month: targetMonth,
+                    x: 5, y: 5, width: 40, height: 40, rotation: 0, imageRotation: 0,
+                    z: Math.max(0, ...project.photos.map(item => item.z)) + pending.length + 1
+                }, dimensions, project.inset);
+                pending.push({ photo, file: localFile, dimensions, url: URL.createObjectURL(localFile) });
+            }
+            model.validateProject({ ...project, photos: [...project.photos, ...pending.map(item => item.photo)] });
+        } catch (error) {
+            for (const item of pending) URL.revokeObjectURL(item.url);
+            throw error;
+        }
+        const before = snapshot();
+        for (const item of pending) {
+            images.set(item.photo.id, { file: item.file, dimensions: item.dimensions, url: item.url, saved: false });
+            project.photos.push(item.photo);
+        }
+        record(before);
+        render();
+        showStatus(`${pending.length} photo${pending.length === 1 ? "" : "s"} added. Save to copy them to the project folder.`);
+    }
+
+    function releaseImages() {
+        for (const image of images.values()) URL.revokeObjectURL(image.url);
+    }
+
+    function confirmDiscard() {
+        return !isDirty() || window.confirm("Discard unsaved changes to this project?");
+    }
+
+    async function pickFolder(mode) {
+        if (!window.showDirectoryPicker) {
+            throw new Error("Folder access is unavailable. Open index.html directly in a supported Chromium desktop browser.");
+        }
+        return window.showDirectoryPicker({ mode });
+    }
+
+    async function openProject() {
+        if (!confirmDiscard()) return;
+        const chosen = await pickFolder("read");
+        const file = await (await chosen.getFileHandle("project.json")).getFile();
+        let parsed;
+        try {
+            parsed = model.validateProject(JSON.parse(await file.text()));
+        } catch (error) {
+            throw new Error(`Cannot open project.json: ${error.message}`, { cause: error });
+        }
+        const loaded = new Map();
+        let adjusted = 0;
+        const saved = structuredClone(parsed);
+        try {
+            const imageFolder = parsed.photos.length ? await chosen.getDirectoryHandle("images") : null;
+            for (const photo of parsed.photos) {
+                const name = photo.path.slice("images/".length);
+                const source = await (await imageFolder.getFileHandle(name)).getFile();
+                const image = new File([await source.arrayBuffer()], source.name, { type: source.type });
+                const dimensions = await checkedImage(image);
+                loaded.set(photo.id, { file: image, dimensions, url: URL.createObjectURL(image), saved: true });
+            }
+            for (const [index, photo] of parsed.photos.entries()) {
+                if (photo.imageX === undefined) {
+                    parsed.photos[index] = photo.cropX === undefined
+                        ? model.fitPhotoToImage(photo, loaded.get(photo.id).dimensions, parsed.inset)
+                        : model.convertCroppedPhoto(photo, loaded.get(photo.id).dimensions, parsed.inset);
+                    adjusted++;
+                }
+            }
+        } catch (error) {
+            for (const image of loaded.values()) URL.revokeObjectURL(image.url);
+            throw new Error(`Cannot load a project photo: ${error.message}`, { cause: error });
+        }
+        releaseImages();
+        images = loaded;
+        project = parsed;
+        folder = chosen;
+        selectedPhoto = null;
+        undoStack = [];
+        redoStack = [];
+        savedProject = saved;
+        preview = false;
+        document.body.classList.remove("preview");
+        render();
+        showStatus(adjusted
+            ? `Opened ${chosen.name}. Updated ${adjusted} older photo frame${adjusted === 1 ? "" : "s"} to match the visible image; save to keep this change.`
+            : `Opened ${chosen.name}.`);
+    }
+
+    async function ensureWritePermission(handle) {
+        const options = { mode: "readwrite" };
+        if (await handle.queryPermission(options) === "granted" || await handle.requestPermission(options) === "granted") return;
+        throw new Error("Write permission was denied. Allow access to save the project.");
+    }
+
+    async function writeFile(handle, data) {
+        const writer = await handle.createWritable();
+        try {
+            await writer.write(data);
+            await writer.close();
+        } catch (error) {
+            try {
+                await writer.abort();
+            } catch (abortError) {
+                throw new AggregateError([error, abortError], "File write failed and could not be aborted.");
+            }
+            throw error;
+        }
+    }
+
+    async function saveProject(asCopy = false) {
+        const data = snapshot();
+        model.validateProject(data);
+        const chosen = asCopy || !folder ? await pickFolder("readwrite") : folder;
+        if (asCopy && folder && await chosen.isSameEntry(folder)) {
+            throw new Error("Choose a different folder for Save As. Use Save for the current folder.");
+        }
+        await ensureWritePermission(chosen);
+        if (asCopy || !folder) {
+            let existingProject = false;
+            try {
+                await chosen.getFileHandle("project.json");
+                existingProject = true;
+            } catch (error) {
+                if (error.name !== "NotFoundError") throw error;
+            }
+            if (existingProject && !window.confirm("Replace the existing project.json in this folder?")) {
+                showStatus("Save cancelled.");
+                return;
+            }
+        }
+        if (data.photos.length) {
+            const needsCopy = asCopy || data.photos.some(photo => !images.get(photo.id)?.saved);
+            const imageFolder = await chosen.getDirectoryHandle("images", { create: needsCopy });
+            for (const photo of data.photos) {
+                const image = images.get(photo.id);
+                if (!image) throw new Error(`Photo is unavailable: ${photo.path}.`);
+                const name = photo.path.slice("images/".length);
+                try {
+                    if (image.saved && !asCopy) await imageFolder.getFileHandle(name);
+                    else {
+                        await writeFile(await imageFolder.getFileHandle(name, { create: true }), image.file);
+                        if (!asCopy) image.saved = true;
+                    }
+                } catch (error) {
+                    throw new Error(`Cannot save photo ${photo.path}: ${error.message}`, { cause: error });
+                }
+            }
+        }
+        try {
+            await writeFile(await chosen.getFileHandle("project.json", { create: true }), JSON.stringify(data, null, 2) + "\n");
+        } catch (error) {
+            throw new Error(`Cannot save project.json: ${error.message}`, { cause: error });
+        }
+        folder = chosen;
+        for (const photo of data.photos) images.get(photo.id).saved = true;
+        savedProject = data;
+        updateControls();
+        showStatus(`Saved to ${chosen.name}.`);
+    }
+
+    async function runTask(task) {
+        if (busy) {
+            showStatus("Finish the current file operation before trying again.", true);
+            return;
+        }
+        busy = true;
+        closePhotoMenu();
+        hidePhotoHelp();
+        elements.workspace.inert = true;
+        updateControls();
+        try {
+            await task();
+        } catch (error) {
+            if (error.name === "AbortError") showStatus("Folder selection cancelled.");
+            else showStatus(error.message, true, error);
+        } finally {
+            busy = false;
+            elements.workspace.inert = false;
+            updateControls();
+        }
+    }
+
+    function setPreview(value) {
+        closePhotoMenu();
+        hidePhotoHelp();
+        preview = value;
+        document.body.classList.toggle("preview", preview);
+        selectPhoto(null);
+        document.querySelectorAll(".page").forEach(page => {
+            const active = Number(page.dataset.month) === month;
+            page.classList.toggle("active", active);
+            page.parentElement.classList.toggle("active", active);
+        });
+        updateControls();
+    }
+
+    document.getElementById("new").addEventListener("click", () => {
+        if (!confirmDiscard()) return;
+        releaseImages();
+        images = new Map();
+        project = model.blankProject();
+        folder = null;
+        selectedPhoto = null;
+        undoStack = [];
+        redoStack = [];
+        savedProject = snapshot();
+        setPreview(false);
+        render();
+        showStatus("New project.");
+    });
+    document.getElementById("open").addEventListener("click", () => runTask(openProject));
+    document.getElementById("save").addEventListener("click", () => runTask(saveProject));
+    document.getElementById("save-as").addEventListener("click", () => runTask(() => saveProject(true)));
+    document.getElementById("settings").addEventListener("click", () => {
+        elements.settingsForm.elements.year.value = project.year;
+        elements.settingsForm.elements.language.value = project.language;
+        elements.settingsForm.elements.inset.value = project.inset;
+        elements.settingsForm.elements.showYear.checked = project.showYear;
+        elements.settingsForm.elements.showFullDayNames.checked = project.showFullDayNames;
+        elements.settingsDialog.showModal();
+    });
+    document.getElementById("cancel-settings").addEventListener("click", () => elements.settingsDialog.close());
+    elements.settingsForm.addEventListener("submit", event => {
+        event.preventDefault();
+        const before = snapshot();
+        const year = Number(elements.settingsForm.elements.year.value);
+        const inset = Number(elements.settingsForm.elements.inset.value);
+        const candidate = {
+            ...project, year, inset, language: elements.settingsForm.elements.language.value,
+            showYear: elements.settingsForm.elements.showYear.checked,
+            showFullDayNames: elements.settingsForm.elements.showFullDayNames.checked
+        };
+        try {
+            model.validateProject(candidate);
+        } catch (error) {
+            showStatus(error.message, true, error);
+            return;
+        }
+        project = candidate;
+        record(before);
+        elements.settingsDialog.close();
+        render();
+    });
+    document.getElementById("texts").addEventListener("click", () => {
+        monthOptions(elements.textForm.elements.month, month);
+        elements.textForm.elements.day.value = "";
+        elements.textForm.elements.text.value = "";
+        elements.textError.textContent = "";
+        renderTextList();
+        elements.textsDialog.showModal();
+    });
+    document.getElementById("close-texts").addEventListener("click", () => elements.textsDialog.close());
+    elements.textForm.addEventListener("submit", event => {
+        event.preventDefault();
+        const monthValue = elements.textForm.elements.month.value;
+        if (!saveTextEntry(null, monthValue, elements.textForm.elements.day.value, elements.textForm.elements.text.value)) return;
+        elements.textForm.reset();
+        elements.textForm.elements.month.value = monthValue;
+        elements.textForm.elements.day.focus();
+    });
+    elements.textForm.addEventListener("keydown", event => {
+        if (event.key !== "Enter" || event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
+            event.target.tagName === "BUTTON") return;
+        event.preventDefault();
+        elements.textForm.requestSubmit();
+    });
+    function undo() {
+        if (!undoStack.length) return;
+        redoStack.push(snapshot());
+        project = undoStack.pop();
+        selectedPhoto = null;
+        render();
+        if (elements.textsDialog.open) renderTextList();
+    }
+
+    function redo() {
+        if (!redoStack.length) return;
+        undoStack.push(snapshot());
+        project = redoStack.pop();
+        selectedPhoto = null;
+        render();
+        if (elements.textsDialog.open) renderTextList();
+    }
+    elements.undo.addEventListener("click", undo);
+    elements.redo.addEventListener("click", redo);
+    document.getElementById("text-undo").addEventListener("click", undo);
+    document.getElementById("text-redo").addEventListener("click", redo);
+    document.getElementById("previous").addEventListener("click", () => {
+        month = (month + 11) % 12;
+        setPreview(false);
+    });
+    document.getElementById("next").addEventListener("click", () => {
+        month = (month + 1) % 12;
+        setPreview(false);
+    });
+    for (const [id, delta] of [["zoom-in", .1], ["zoom-out", -.1]]) {
+        document.getElementById(id).addEventListener("click", () => {
+            zoom = clamp(Math.round((zoom + delta) * 100) / 100, .35, 1.5);
+            document.querySelectorAll(".page-frame").forEach(frame => { frame.style.setProperty("--editor-scale", zoom); });
+            updateControls();
+        });
+    }
+    document.getElementById("preview").addEventListener("click", () => setPreview(!preview));
+    document.getElementById("print").addEventListener("click", () => window.print());
+    document.getElementById("remove-photo").addEventListener("click", () => {
+        closePhotoMenu();
+        removePhoto();
+    });
+    for (const [id, direction] of [["layer-up", "up"], ["layer-down", "down"], ["layer-top", "top"], ["layer-bottom", "bottom"]]) {
+        document.getElementById(id).addEventListener("click", () => movePhotoLayer(direction));
+    }
+    document.addEventListener("pointerdown", event => {
+        if (!elements.photoMenu.contains(event.target)) closePhotoMenu();
+    });
+    elements.workspace.addEventListener("scroll", closePhotoMenu);
+    window.addEventListener("resize", closePhotoMenu);
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && !elements.photoMenu.hidden) {
+            event.preventDefault();
+            closePhotoMenu();
+            const photo = Array.from(document.querySelectorAll(".photo")).find(element => element.dataset.id === selectedPhoto);
+            photo?.focus({ preventScroll: true });
+            return;
+        }
+        if (elements.textsDialog.open) {
+            if (!event.target.closest("input, textarea, select") && (event.ctrlKey || event.metaKey) &&
+                !event.altKey && ["z", "y"].includes(event.key.toLowerCase())) {
+                event.preventDefault();
+                const redoAction = event.key.toLowerCase() === "y" || event.shiftKey;
+                (redoAction ? redo : undo)();
+            }
+            return;
+        }
+        if (event.target.closest("input, textarea, select, [contenteditable]") || elements.settingsDialog.open || busy) return;
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && ["z", "y"].includes(event.key.toLowerCase())) {
+            event.preventDefault();
+            const redo = event.key.toLowerCase() === "y" || event.shiftKey;
+            (redo ? elements.redo : elements.undo).click();
+            return;
+        }
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if ((event.key === "Delete" || event.key === "Backspace") && selectedPhoto && !preview) {
+            event.preventDefault();
+            removePhoto();
+            return;
+        }
+        const action = {
+            PageUp: "previous", PageDown: "next",
+            "+": "zoom-in", "=": "zoom-in", Add: "zoom-in",
+            "-": "zoom-out", "_": "zoom-out", Subtract: "zoom-out"
+        }[event.key];
+        if (!action) return;
+        event.preventDefault();
+        document.getElementById(action).click();
+    });
+    window.addEventListener("beforeunload", event => {
+        if (isDirty()) event.preventDefault();
+    });
+    render();
+    showStatus("");
+})();
