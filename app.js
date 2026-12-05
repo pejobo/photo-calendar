@@ -65,7 +65,9 @@
             .format(new Date(project.year, month, 1));
         elements.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
         elements.pages.style.setProperty("--editor-scale", zoom);
-        elements.projectName.textContent = `${folder ? folder.name : "Untitled project"}${isDirty() ? " *" : ""}`;
+        const projectName = folder ? folder.name : "Untitled project";
+        elements.projectName.textContent = `${projectName}${isDirty() ? " *" : ""}`;
+        document.title = projectName;
     }
 
     function snapshot() {
