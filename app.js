@@ -2,6 +2,7 @@
 
 (function () {
     const model = globalThis.PhotoCalendarModel;
+    const applicationTitle = document.title;
     const elements = {
         pages: document.querySelector("#pages"),
         status: document.querySelector("#status"),
@@ -67,7 +68,6 @@
         elements.pages.style.setProperty("--editor-scale", zoom);
         const projectName = folder ? folder.name : "Untitled project";
         elements.projectName.textContent = `${projectName}${isDirty() ? " *" : ""}`;
-        document.title = projectName;
     }
 
     function snapshot() {
@@ -1135,6 +1135,12 @@
             updateControls();
         });
     }
+    window.addEventListener("beforeprint", () => {
+        document.title = folder ? folder.name : "Untitled project";
+    });
+    window.addEventListener("afterprint", () => {
+        document.title = applicationTitle;
+    });
     document.getElementById("print").addEventListener("click", () => window.print());
     document.getElementById("remove-photo").addEventListener("click", () => {
         closePhotoMenu();
