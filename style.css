@@ -111,7 +111,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-
 }
 .photo-viewport { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .photo img { position: absolute; max-width: none; pointer-events: none; transform-origin: center; }
-.photo.selected { outline: 2px solid #1262ad; }
+.photo.selected { outline: 2px solid #1262ad; outline-offset: -2px; }
 .rotate-handle, .image-rotate-handle, .resize-handle {
     position: absolute;
     width: 15px;

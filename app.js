@@ -33,6 +33,54 @@
     let redoStack = [];
     let savedProject = snapshot();
     let busy = false;
+    let restoringSession = true;
+    let viewStorageAvailable = true;
+
+    function readEditorView() {
+        const stored = localStorage.getItem("photo-calendar-view");
+        if (!stored) return null;
+        const view = JSON.parse(stored);
+        if (!view || !Number.isInteger(view.month) || view.month < 0 || view.month > 11 ||
+            !Number.isFinite(view.zoom) || view.zoom < .35 || view.zoom > 3 ||
+            !Number.isFinite(view.left) || view.left < 0 || !Number.isFinite(view.top) || view.top < 0) {
+            throw new Error("Stored editor view is invalid.");
+        }
+        return view;
+    }
+
+    function rememberEditorView() {
+        if (restoringSession || !viewStorageAvailable) return;
+        try {
+            localStorage.setItem("photo-calendar-view", JSON.stringify({
+                month, zoom, left: elements.workspace.scrollLeft, top: elements.workspace.scrollTop
+            }));
+        } catch (error) {
+            viewStorageAvailable = false;
+            showStatus("Cannot remember the editor view for next time.", true, error);
+        }
+    }
+
+    async function recentFolder(handle) {
+        const database = await new Promise((resolve, reject) => {
+            const request = indexedDB.open("photo-calendar", 1);
+            request.onupgradeneeded = () => request.result.createObjectStore("recent");
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+        try {
+            return await new Promise((resolve, reject) => {
+                const transaction = database.transaction("recent", handle === undefined ? "readonly" : "readwrite");
+                const request = handle === undefined
+                    ? transaction.objectStore("recent").get("folder")
+                    : transaction.objectStore("recent").put(handle, "folder");
+                transaction.oncomplete = () => resolve(request.result);
+                transaction.onerror = () => reject(transaction.error);
+                transaction.onabort = () => reject(transaction.error);
+            });
+        } finally {
+            database.close();
+        }
+    }
 
     function isDirty() {
         return JSON.stringify(project) !== JSON.stringify(savedProject);
@@ -247,11 +295,13 @@
             elements.photoMenu.style.top = `${clamp(event.clientY, 0, window.innerHeight - height)}px`;
             elements.photoMenu.querySelector("button:not(:disabled)").focus();
         });
-        element.addEventListener("click", () => selectPhoto(photo.id));
+        element.addEventListener("click", event => {
+            if (event.detail === 0) selectPhoto(photo.id);
+        });
         element.addEventListener("keydown", event => {
             if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                selectPhoto(photo.id);
+                selectPhoto(selectedPhoto === photo.id ? null : photo.id);
                 return;
             }
             if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) &&
@@ -352,6 +402,8 @@
         page.style.setProperty("--inset", `${project.inset}mm`);
         page.setAttribute("aria-label", new Intl.DateTimeFormat(project.language, { month: "long", year: "numeric" })
             .format(new Date(project.year, monthIndex, 1)));
+        frame.addEventListener("pointerdown", () => setActiveMonth(monthIndex));
+        frame.addEventListener("focusin", () => setActiveMonth(monthIndex));
         const content = document.createElement("div");
         content.className = "page-content";
         const photoArea = document.createElement("div");
@@ -474,6 +526,10 @@
 
     function selectPhoto(id) {
         selectedPhoto = id;
+        if (id) {
+            const photo = project.photos.find(item => item.id === id);
+            if (photo) setActiveMonth(photo.month);
+        }
         document.querySelectorAll(".photo").forEach(element => {
             element.classList.toggle("selected", element.dataset.id === id);
             element.setAttribute("aria-pressed", element.dataset.id === id);
@@ -489,6 +545,7 @@
     function beginPhotoGesture(event, photo, element) {
         if (event.button !== 0 || busy) return;
         event.preventDefault();
+        const wasSelected = selectedPhoto === photo.id;
         selectPhoto(photo.id);
         const area = element.parentElement.getBoundingClientRect();
         const before = snapshot();
@@ -504,7 +561,7 @@
         const panning = (event.ctrlKey || event.target.classList.contains("photo-pan"))
             && !zooming && !rotating && !rotatingImage && !resizeCorner;
         if (!rotating && !rotatingImage && !resizeCorner && !zooming && !panning) {
-            beginPhotoMove(event, photo, element);
+            beginPhotoMove(event, photo, element, wasSelected);
             return;
         }
         element.classList.toggle("cropping", cropping);
@@ -568,7 +625,7 @@
         element.addEventListener("pointercancel", cancel);
     }
 
-    function beginPhotoMove(event, photo, element) {
+    function beginPhotoMove(event, photo, element, wasSelected) {
         const startX = event.clientX;
         const startY = event.clientY;
         const bounds = element.getBoundingClientRect();
@@ -638,6 +695,8 @@
                     movePhotoInGrid(photo.id, Number(destination.dataset.month), pointer, destination.querySelector(".photo-area"),
                         grabX, grabY);
                 }
+            } else if (wasSelected) {
+                selectPhoto(null);
             }
         }
         function suppressClick(click) {
@@ -779,6 +838,7 @@
         }
         record(before);
         render();
+        setActiveMonth(targetMonth);
     }
 
     function orderedPhotos(monthIndex) {
@@ -847,6 +907,7 @@
         }
         record(before);
         render();
+        setActiveMonth(targetMonth);
         showStatus(`${pending.length} photo${pending.length === 1 ? "" : "s"} added. Save to copy them to the project folder.`);
     }
 
@@ -868,6 +929,16 @@
     async function openProject() {
         if (!confirmDiscard()) return;
         const chosen = await pickFolder("read");
+        await loadProject(chosen);
+        rememberEditorView();
+        try {
+            await recentFolder(chosen);
+        } catch (error) {
+            showStatus("Project opened, but its folder could not be remembered for next time.", true, error);
+        }
+    }
+
+    async function loadProject(chosen, view = null) {
         const file = await (await chosen.getFileHandle("project.json")).getFile();
         let parsed;
         try {
@@ -902,14 +973,14 @@
         releaseImages();
         images = loaded;
         project = parsed;
-        month = 0;
+        month = view?.month ?? 0;
         folder = chosen;
         selectedPhoto = null;
         undoStack = [];
         redoStack = [];
         savedProject = saved;
         render();
-        elements.workspace.scrollTo(0, 0);
+        elements.workspace.scrollTo(view?.left ?? 0, view?.top ?? 0);
         showStatus(adjusted
             ? `Opened ${chosen.name}. Updated ${adjusted} older photo frame${adjusted === 1 ? "" : "s"} to match the visible image; save to keep this change.`
             : `Opened ${chosen.name}.`);
@@ -985,6 +1056,11 @@
         savedProject = data;
         updateControls();
         showStatus(`Saved to ${chosen.name}.`);
+        try {
+            await recentFolder(chosen);
+        } catch (error) {
+            showStatus("Project saved, but its folder could not be remembered for next time.", true, error);
+        }
     }
 
     async function runTask(task) {
@@ -1008,16 +1084,23 @@
         }
     }
 
-    function focusMonth(index) {
-        month = (index + 12) % 12;
+    function setActiveMonth(index) {
+        if (month === index) return;
+        month = index;
         document.querySelectorAll(".page").forEach(page => {
             const active = Number(page.dataset.month) === month;
             page.classList.toggle("active", active);
             page.parentElement.classList.toggle("active", active);
         });
         updateControls();
+        rememberEditorView();
+    }
+
+    function focusMonth(index) {
+        setActiveMonth((index + 12) % 12);
         navigating = true;
         document.querySelectorAll(".page-frame")[month].scrollIntoView({ behavior: "instant", block: "start", inline: "nearest" });
+        rememberEditorView();
         requestAnimationFrame(() => { navigating = false; });
     }
 
@@ -1036,15 +1119,7 @@
                 distance = offset;
             }
         });
-        if (closest !== null && closest !== month) {
-            month = closest;
-            document.querySelectorAll(".page").forEach(page => {
-                const active = Number(page.dataset.month) === month;
-                page.classList.toggle("active", active);
-                page.parentElement.classList.toggle("active", active);
-            });
-            updateControls();
-        }
+        if (closest !== null) setActiveMonth(closest);
     }
 
     document.getElementById("new").addEventListener("click", () => {
@@ -1060,6 +1135,7 @@
         savedProject = snapshot();
         render();
         elements.workspace.scrollTo(0, 0);
+        rememberEditorView();
         showStatus("New project.");
     });
     document.getElementById("open").addEventListener("click", () => runTask(openProject));
@@ -1154,9 +1230,12 @@
     });
     for (const [id, delta] of [["zoom-in", .1], ["zoom-out", -.1]]) {
         document.getElementById(id).addEventListener("click", () => {
-            zoom = clamp(Math.round((zoom + delta) * 100) / 100, .35, 3);
+            const nextZoom = clamp(Math.round((zoom + delta) * 100) / 100, .35, 3);
+            if (nextZoom === zoom) return;
+            zoom = nextZoom;
             elements.pages.style.setProperty("--editor-scale", zoom);
             updateControls();
+            focusMonth(month);
         });
     }
     window.addEventListener("beforeprint", () => {
@@ -1186,7 +1265,9 @@
     elements.workspace.addEventListener("scroll", () => {
         closePhotoMenu();
         updateMonthFromScroll();
+        rememberEditorView();
     });
+    window.addEventListener("pagehide", rememberEditorView);
     window.addEventListener("resize", closePhotoMenu);
     document.addEventListener("keydown", event => {
         if (event.key === "Escape" && !elements.photoMenu.hidden) {
@@ -1239,6 +1320,41 @@
     window.addEventListener("beforeunload", event => {
         if (isDirty()) event.preventDefault();
     });
+
+    async function restoreLastSession(view) {
+        busy = true;
+        elements.workspace.inert = true;
+        updateControls();
+        try {
+            const handle = await recentFolder();
+            if (handle) {
+                if (await handle.queryPermission({ mode: "read" }) === "granted") {
+                    await loadProject(handle, view);
+                } else {
+                    showStatus("The last project needs folder permission. Select Open to choose its folder.", true);
+                }
+            }
+        } catch (error) {
+            showStatus("Could not reopen the last project. Select Open to choose its folder.", true, error);
+        } finally {
+            if (!folder && view) elements.workspace.scrollTo(view.left, view.top);
+            restoringSession = false;
+            busy = false;
+            elements.workspace.inert = false;
+            updateControls();
+        }
+    }
+
+    let initialView = null;
+    try {
+        initialView = readEditorView();
+        if (initialView) {
+            zoom = initialView.zoom;
+            month = initialView.month;
+        }
+    } catch (error) {
+        showStatus("Could not restore the last editor view.", true, error);
+    }
     render();
-    showStatus("");
+    void restoreLastSession(initialView);
 })();
