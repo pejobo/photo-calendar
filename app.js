@@ -22,6 +22,7 @@
         textError: document.querySelector("#text-error")
     };
     const imageTypes = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
+    const managedImageName = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp|gif)$/;
     let project = model.blankProject();
     let folder = null;
     let images = new Map();
@@ -1007,6 +1008,24 @@
         }
     }
 
+    async function removeUnusedImages(directory, photos) {
+        let imageFolder;
+        try {
+            imageFolder = await directory.getDirectoryHandle("images");
+        } catch (error) {
+            if (error.name === "NotFoundError") return 0;
+            throw error;
+        }
+        const referenced = new Set(photos.map(photo => photo.path.slice("images/".length)));
+        let removed = 0;
+        for await (const [name, entry] of imageFolder.entries()) {
+            if (entry.kind !== "file" || !managedImageName.test(name) || referenced.has(name)) continue;
+            await imageFolder.removeEntry(name);
+            removed++;
+        }
+        return removed;
+    }
+
     async function saveProject(asCopy = false) {
         const data = snapshot();
         model.validateProject(data);
@@ -1055,12 +1074,24 @@
         for (const photo of data.photos) images.get(photo.id).saved = true;
         savedProject = data;
         updateControls();
-        showStatus(`Saved to ${chosen.name}.`);
+        let status = `Saved to ${chosen.name}.`;
+        let warning = false;
+        try {
+            const removed = await removeUnusedImages(chosen, data.photos);
+            if (removed) status += ` Removed ${removed} unused image${removed === 1 ? "" : "s"}.`;
+        } catch (error) {
+            status += " Could not remove unused images.";
+            warning = true;
+            logError("Could not remove unused images after saving.", error);
+        }
         try {
             await recentFolder(chosen);
         } catch (error) {
-            showStatus("Project saved, but its folder could not be remembered for next time.", true, error);
+            status += " Could not remember this folder for next time.";
+            warning = true;
+            logError("Could not remember the project folder after saving.", error);
         }
+        showStatus(status, warning, warning ? new Error("Post-save housekeeping failed.") : undefined);
     }
 
     async function runTask(task) {
