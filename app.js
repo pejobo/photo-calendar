@@ -222,6 +222,7 @@
             row.append(monthSelect, dayInput, textInput, remove);
             elements.textList.append(row);
         }
+        elements.textList.append(elements.textForm);
         elements.textList.scrollTop = scrollTop;
     }
 

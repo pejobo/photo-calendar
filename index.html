@@ -64,9 +64,9 @@
             <h2 id="help-title">Help</h2>
             <button id="close-help" type="button" aria-label="Close help" title="Close">✕</button>
         </div>
-        <p>Drop photos onto a month. Click a photo to select it, or click it again to deselect it. The blue selection border stays inside the photo. Drag a photo to move it within or between months. Blue corners resize the whole photo; hold Shift over a corner for the crop cursor, then drag to crop without resizing the underlying image. The top handle rotates the frame and the orange handle rotates the image. The orange handle moves inside the photo near the bottom edge.</p>
-        <p>Shift+drag or drag the top-left yellow control to zoom the image inside its frame. Ctrl+drag or drag the top-right yellow control to pan it. Each arrow-key press adjusts the selected photo by one screen pixel at the current zoom: arrows move it, Shift+arrows resize it proportionally from the top-left, and Ctrl+arrows crop the right or bottom edge. Right/Down expand; Left/Up contract. Use the bottom-right control or Delete to remove a selected photo. Right-click a photo to change its layer or remove it.</p>
-        <p>Type notes directly in day cells or use Text to manage them. Working in a month selects it; + and - change the grid zoom while keeping that month in view. Page Up/Down navigates between months. Save or Save as to keep your changes. Press Escape or the X above to close this help.</p>
+        <p>Drop photos onto a month. Click to select or deselect; drag to move, including between months. Drag a blue corner to resize, or hold Shift while dragging a corner to crop. Use the top handle to rotate the frame and the orange handle to rotate the image.</p>
+        <p>Shift-drag a photo or drag the top-left yellow handle to zoom. Ctrl-drag or drag the top-right handle to pan. Use the bottom-right handle or Delete to remove a photo. Right-click for layer options. Arrow keys move a photo; Shift+arrows resize; Ctrl+arrows crop.</p>
+        <p>Type notes in day cells or use Text to manage them. Page Up/Down changes months; + and - zoom. Save or Save as to keep your changes. Press Escape or X to close help.</p>
     </dialog>
     <dialog id="texts-dialog" aria-label="Calendar texts">
         <div class="dialog-heading">
@@ -76,13 +76,14 @@
             <button id="close-texts" type="button" aria-label="Close calendar texts" title="Close">✕</button>
         </div>
         <div class="text-columns" aria-hidden="true"><span>Date</span><span>Text</span></div>
-        <div id="text-list"></div>
-        <form id="text-form" class="text-entry" aria-label="Add calendar text">
-            <select name="month" aria-label="Month for new text" required></select>
-            <input name="day" type="number" min="1" max="31" aria-label="Day for new text" placeholder="Day" required>
-            <textarea name="text" maxlength="40" rows="2" aria-label="New text" placeholder="Text" required></textarea>
-            <button type="submit">Add</button>
-        </form>
+        <div id="text-list">
+            <form id="text-form" class="text-entry" aria-label="Add calendar text">
+                <select name="month" aria-label="Month for new text" required></select>
+                <input name="day" type="number" min="1" max="31" aria-label="Day for new text" placeholder="Day" required>
+                <textarea name="text" maxlength="40" rows="2" aria-label="New text" placeholder="Text" required></textarea>
+                <button type="submit">Add</button>
+            </form>
+        </div>
         <p id="text-error" role="alert"></p>
     </dialog>
 </body>

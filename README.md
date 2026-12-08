@@ -1,6 +1,12 @@
 # Photo Calendar
 
-Offline, single-page photo calendar for desktop Chromium. Open [index.html](./index.html) directly in the browser (`file://`); there is no server, build step, dependency, account, or network requirement. Folder access through the File System Access API was checked in Chromium with the page opened from disk. Other browsers are probably not supported.
+Offline, single-page photo calendar for desktop Chromium. Head to https://pejobo.github.io/photo-calendar/ or open [index.html](./index.html) directly in the browser (`file://`); there is no server, build step, dependency, account, or network requirement. Folder access through the File System Access API was checked in Chromium with the page opened from disk. Other browsers are probably not supported.
+
+![Calendar editor with two cat photos](./screenshots/calendar-editor.png)
+
+![Calendar texts dialog](./screenshots/calendar-texts.png)
+
+Cat photos: [Cat yawning](https://commons.wikimedia.org/wiki/File:Cat_yawning_Pixabay.jpg) by Jonathan Sautter and [Cat](https://commons.wikimedia.org/wiki/File:Cat_%28Unsplash%29_%282017%3B_cropped_2023%29.jpg) by Marko Blažević, both [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
 
 ## Use
 
@@ -14,12 +20,6 @@ The single toolbar stays visible while the calendar view scrolls. It also provid
 
 ## Project files
 
-The selected folder contains `project.json` and an `images/` folder. `project.json` is versioned and records the year, language, inset, month-heading and weekday-name preferences, notes keyed by month/day, and photo paths relative to the project folder with percentage-based placement, size, frame and image rotation, stacking order, and crop position. The last folder handle is kept in browser IndexedDB; zoom and scroll position are kept in browser local storage, not in `project.json`. Imported photos are retained in browser memory until saved, then copied into `images/` once; later saves keep the existing image files and update `project.json`. Save as copies every referenced image into its new folder. Once `project.json` has been saved, unreferenced app-generated image files are deleted from the destination's `images/` folder, including after removing a photo or using Save as; unrelated files and subfolders are left alone. The original image locations are not needed to reopen the project. Older projects with square photo frames are fitted to the visible image on open and marked unsaved so that saving preserves the updated placement.
+The selected folder contains `project.json` and an `images/` folder. `project.json` is versioned and records the year, language, inset, month-heading and weekday-name preferences, notes keyed by month/day, and photo paths relative to the project folder with percentage-based placement, size, frame and image rotation, stacking order, and crop position. The last folder handle is kept in browser IndexedDB; zoom and scroll position are kept in browser local storage, not in `project.json`. Imported photos are retained in browser memory until saved, then copied into `images/` once; later saves keep the existing image files and update `project.json`. Save as copies puts every referenced image into its new folder. Once `project.json` has been saved, unreferenced app-generated image files are deleted from the destination's `images/` folder, including after removing a photo or using Save as; unrelated files and subfolders are left alone. The original image locations are not needed to reopen the project. Older projects with square photo frames are fitted to the visible image on open and marked unsaved so that saving preserves the updated placement.
 
 Invalid project files, missing or unreadable photos, unsupported browsers, and file-access errors are reported in the app and logged to the browser console with privacy-safe diagnostics. Invalid photo placements are identified by their position in the project's photo list and the failing property; invalid mouse edits are rejected immediately rather than left to fail at save time. A failed open leaves the current project in place; a failed save does not clear the unsaved-changes indicator. If image cleanup fails after a successful save, the saved project remains intact and the cleanup error is reported. Keep the whole project folder when moving or backing up a calendar.
-
-## Layout and implementation
-
-Each month is one portrait A4 sheet. The upper two thirds of the printable area holds photos and the lower third holds a seven-column calendar, with four to six week rows as needed. Only cells with a day number have grid lines; weekday headings and empty cells have no background or borders. Printed notes sit below the day numbers with spacing to keep their first line clear. Screen zoom changes only the editor view, not the saved photo coordinates or print layout. Printing hides the toolbar, photo selection handles, overlays, and editor controls.
-
-The app uses plain scripts rather than JavaScript modules because Chromium restricts module loading from `file://`. [model.js](./model.js) holds date calculations and project validation, [app.js](./app.js) handles editing and folder access, and [style.css](./style.css) supplies screen and print layouts. There are no external libraries. To run the model tests, use `node --test test/model.test.js`. The app and twelve-page A4 PDF output were also checked in desktop Chromium.
