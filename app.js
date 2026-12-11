@@ -29,7 +29,8 @@
     let month = 0;
     let zoom = .75;
     let navigating = false;
-    let selectedPhoto = null;
+    let selectedIds = new Set();
+    let menuPhotoId = null;
     let undoStack = [];
     let redoStack = [];
     let savedProject = snapshot();
@@ -232,8 +233,8 @@
         element.dataset.id = photo.id;
         element.tabIndex = 0;
         element.setAttribute("role", "button");
-        element.setAttribute("aria-pressed", photo.id === selectedPhoto);
-        element.setAttribute("aria-label", `Photo in ${new Intl.DateTimeFormat(project.language, { month: "long" }).format(new Date(project.year, photo.month, 1))}. Arrow keys move, Shift and arrows resize, Ctrl and arrows crop.`);
+        element.setAttribute("aria-pressed", selectedIds.has(photo.id));
+        element.setAttribute("aria-label", `Photo in ${new Intl.DateTimeFormat(project.language, { month: "long" }).format(new Date(project.year, photo.month, 1))}. Arrow keys move, Shift and arrows resize, Ctrl and arrows crop, Ctrl and Enter extend the selection.`);
         const image = document.createElement("img");
         image.src = images.get(photo.id).url;
         image.alt = "";
@@ -274,17 +275,17 @@
         deleteControl.addEventListener("keydown", event => event.stopPropagation());
         deleteControl.addEventListener("click", event => {
             event.stopPropagation();
-            selectPhoto(photo.id);
-            removePhoto();
+            removePhoto(photo.id);
         });
         element.append(deleteControl);
         positionPhoto(element, photo);
-        element.classList.toggle("selected", photo.id === selectedPhoto);
+        element.classList.toggle("selected", selectedIds.has(photo.id));
         element.addEventListener("pointerdown", event => beginPhotoGesture(event, photo, element));
         element.addEventListener("contextmenu", event => {
             if (busy) return;
             event.preventDefault();
-            selectPhoto(photo.id);
+            if (!selectedIds.has(photo.id)) selectPhoto(photo.id);
+            menuPhotoId = photo.id;
             const ordered = orderedPhotos(photo.month);
             const position = ordered.findIndex(item => item.id === photo.id);
             document.getElementById("layer-up").disabled = position === ordered.length - 1;
@@ -303,53 +304,49 @@
         element.addEventListener("keydown", event => {
             if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                selectPhoto(selectedPhoto === photo.id ? null : photo.id);
+                if (event.ctrlKey) togglePhotoSelection(photo.id);
+                else selectPhoto(selectedIds.has(photo.id) && selectedIds.size === 1 ? null : photo.id);
                 return;
             }
             if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) &&
                 !event.altKey && !event.metaKey) {
-                selectPhoto(photo.id);
+                if (!selectedIds.has(photo.id)) selectPhoto(photo.id);
             } else if (event.key === "Delete" || event.key === "Backspace") {
                 event.preventDefault();
-                selectPhoto(photo.id);
+                if (!selectedIds.has(photo.id)) selectPhoto(photo.id);
                 removePhoto();
             }
         });
         return element;
     }
 
-    function adjustSelectedPhoto(event, dx, dy) {
-        const photo = project.photos.find(item => item.id === selectedPhoto);
-        const element = Array.from(elements.pages.querySelectorAll(".photo")).find(item => item.dataset.id === selectedPhoto);
-        if (!photo || !element) {
+    function adjustSelectedPhotos(event, dx, dy) {
+        const photos = selectedPhotos();
+        const elementById = new Map(Array.from(elements.pages.querySelectorAll(".photo"), item => [item.dataset.id, item]));
+        if (!photos.length || photos.some(photo => !elementById.has(photo.id))) {
             showStatus("The selected photo is no longer available.", true);
             return;
         }
         const before = snapshot();
-        const initial = { ...photo };
-        const area = element.parentElement.getBoundingClientRect();
+        const targets = photos.map(photo => ({ photo, initial: { ...photo } }));
+        const area = elementById.get(photos[0].id).parentElement.getBoundingClientRect();
         const horizontal = dx / area.width * 100;
         const vertical = dy / area.height * 100;
         if (event.ctrlKey) {
-            cropPhoto(photo, initial, "bottom-right", horizontal, vertical, area);
+            for (const { photo, initial } of targets) cropPhoto(photo, initial, "bottom-right", horizontal, vertical, area);
         } else if (event.shiftKey) {
-            resizePhoto(photo, initial, "bottom-right", horizontal, vertical);
+            resizePhotos(targets, "bottom-right", horizontal, vertical);
         } else {
-            const x = clamp(photo.x + horizontal, 0, 100 - photo.width);
-            const y = clamp(photo.y + vertical, 0, 100 - photo.height);
-            photo.imageX += x - photo.x;
-            photo.imageY += y - photo.y;
-            photo.x = x;
-            photo.y = y;
+            movePhotos(targets, horizontal, vertical);
         }
         try {
             model.validateProject(project);
         } catch (error) {
-            Object.assign(photo, initial);
+            for (const { photo, initial } of targets) Object.assign(photo, initial);
             showStatus(error.message, true, error);
             return;
         }
-        positionPhoto(element, photo);
+        for (const { photo } of targets) positionPhoto(elementById.get(photo.id), photo);
         record(before);
     }
 
@@ -517,8 +514,7 @@
     function render() {
         closePhotoMenu();
         elements.pages.replaceChildren(...Array.from({ length: 12 }, (_, index) => createPage(index)));
-        const selected = elements.pages.querySelector(".photo.selected");
-        if (selected) positionImageRotationHandle(selected);
+        for (const selected of elements.pages.querySelectorAll(".photo.selected")) positionImageRotationHandle(selected);
         updateControls();
     }
 
@@ -526,18 +522,41 @@
         elements.photoMenu.hidden = true;
     }
 
+    function selectedPhotos() {
+        return project.photos.filter(photo => selectedIds.has(photo.id));
+    }
+
+    function applySelection() {
+        document.querySelectorAll(".photo").forEach(element => {
+            const selected = selectedIds.has(element.dataset.id);
+            element.classList.toggle("selected", selected);
+            element.setAttribute("aria-pressed", selected);
+            if (selected) positionImageRotationHandle(element);
+        });
+        updateControls();
+    }
+
     function selectPhoto(id) {
-        selectedPhoto = id;
+        selectedIds = new Set(id ? [id] : []);
         if (id) {
             const photo = project.photos.find(item => item.id === id);
             if (photo) setActiveMonth(photo.month);
         }
-        document.querySelectorAll(".photo").forEach(element => {
-            element.classList.toggle("selected", element.dataset.id === id);
-            element.setAttribute("aria-pressed", element.dataset.id === id);
-            if (element.dataset.id === id) positionImageRotationHandle(element);
-        });
-        updateControls();
+        applySelection();
+    }
+
+    function togglePhotoSelection(id) {
+        const photo = project.photos.find(item => item.id === id);
+        if (!photo) return;
+        if (selectedIds.has(id)) {
+            selectedIds.delete(id);
+        } else {
+            // Multi-selection is limited to one page: selecting in another month restarts it.
+            const sameMonth = selectedPhotos().every(item => item.month === photo.month);
+            selectedIds = sameMonth ? new Set([...selectedIds, id]) : new Set([id]);
+            setActiveMonth(photo.month);
+        }
+        applySelection();
     }
 
     function clamp(value, min, max) {
@@ -547,8 +566,8 @@
     function beginPhotoGesture(event, photo, element) {
         if (event.button !== 0 || busy) return;
         event.preventDefault();
-        const wasSelected = selectedPhoto === photo.id;
-        selectPhoto(photo.id);
+        const wasSelected = selectedIds.has(photo.id);
+        if (!wasSelected && !event.ctrlKey) selectPhoto(photo.id);
         const area = element.parentElement.getBoundingClientRect();
         const before = snapshot();
         const start = { x: event.clientX, y: event.clientY, photo: { ...photo } };
@@ -566,16 +585,31 @@
             beginPhotoMove(event, photo, element, wasSelected);
             return;
         }
+        const group = resizeCorner && !cropping && wasSelected && selectedIds.size > 1 ? selectedPhotos() : [photo];
+        const startStates = new Map(group.map(item => [item.id, { ...item }]));
+        const groupElements = new Map(Array.from(element.parentElement.querySelectorAll(".photo"), item => [item.dataset.id, item]));
+        function positionGroup() {
+            for (const item of group) {
+                const target = groupElements.get(item.id);
+                if (target) positionPhoto(target, item);
+            }
+        }
+        function restoreGroup() {
+            for (const item of group) Object.assign(item, startStates.get(item.id));
+            positionGroup();
+        }
         element.classList.toggle("cropping", cropping);
         const center = element.getBoundingClientRect();
         const centerX = center.x + center.width / 2;
         const centerY = center.y + center.height / 2;
         const initialAngle = Math.atan2(start.y - centerY, start.x - centerX);
         const angle = start.photo.rotation * Math.PI / 180;
+        let moved = false;
         element.setPointerCapture(event.pointerId);
         function move(pointer) {
             const screenDx = pointer.clientX - start.x;
             const screenDy = pointer.clientY - start.y;
+            if (Math.hypot(screenDx, screenDy) >= 5) moved = true;
             const localDx = Math.cos(angle) * screenDx + Math.sin(angle) * screenDy;
             const localDy = -Math.sin(angle) * screenDx + Math.cos(angle) * screenDy;
             const dx = localDx / area.width * 100;
@@ -588,14 +622,14 @@
                 photo.imageRotation = (Math.round((start.photo.imageRotation || 0) + (currentAngle - initialAngle) * 180 / Math.PI) + 360) % 360;
             } else if (resizeCorner) {
                 if (event.shiftKey) cropPhoto(photo, start.photo, resizeCorner, dx, dy, area);
-                else resizePhoto(photo, start.photo, resizeCorner, dx, dy);
+                else resizePhotos(group.map(item => ({ photo: item, initial: startStates.get(item.id) })), resizeCorner, dx, dy, start.photo);
             } else if (zooming) {
                 zoomPhotoImage(photo, start.photo, screenDy);
             } else if (panning) {
                 photo.imageX = clamp(start.photo.imageX + dx, photo.x + photo.width - photo.imageWidth, photo.x);
                 photo.imageY = clamp(start.photo.imageY + dy, photo.y + photo.height - photo.imageHeight, photo.y);
             }
-            positionPhoto(element, photo);
+            positionGroup();
         }
         function end(pointer) {
             element.classList.remove("cropping");
@@ -606,17 +640,17 @@
             try {
                 model.validateProject(project);
             } catch (error) {
-                Object.assign(photo, start.photo);
-                positionPhoto(element, photo);
+                restoreGroup();
                 showStatus(error.message, true, error);
                 return;
             }
             record(before);
+            // Ctrl+click without a drag toggles the photo in the multi-selection instead of panning.
+            if (panning && event.ctrlKey && !moved) togglePhotoSelection(photo.id);
         }
         function cancel(pointer) {
             element.classList.remove("cropping");
-            Object.assign(photo, start.photo);
-            positionPhoto(element, photo);
+            restoreGroup();
             element.removeEventListener("pointermove", move);
             element.removeEventListener("pointerup", end);
             element.removeEventListener("pointercancel", cancel);
@@ -633,7 +667,11 @@
         const bounds = element.getBoundingClientRect();
         const grabX = (startX - bounds.left) / bounds.width;
         const grabY = (startY - bounds.top) / bounds.height;
-        let ghost = null;
+        const dragElements = wasSelected && selectedIds.size > 1
+            ? Array.from(element.parentElement.querySelectorAll(".photo.selected"))
+            : [element];
+        const dragItems = dragElements.map(item => ({ element: item, bounds: item.getBoundingClientRect(), ghost: null }));
+        let dragging = false;
         let targetPage = null;
         let pointerX = startX;
         let pointerY = startY;
@@ -659,20 +697,25 @@
             pointerY = pointer.clientY;
             const dx = pointer.clientX - startX;
             const dy = pointer.clientY - startY;
-            if (!ghost && Math.hypot(dx, dy) < 5) return;
-            if (!ghost) {
-                ghost = element.cloneNode(true);
-                ghost.classList.add("photo-drag-ghost");
-                ghost.setAttribute("aria-hidden", "true");
-                ghost.tabIndex = -1;
-                ghost.style.width = `${bounds.width}px`;
-                ghost.style.height = `${bounds.height}px`;
-                document.body.append(ghost);
-                element.style.opacity = ".35";
+            if (!dragging && Math.hypot(dx, dy) < 5) return;
+            if (!dragging) {
+                dragging = true;
+                for (const item of dragItems) {
+                    item.ghost = item.element.cloneNode(true);
+                    item.ghost.classList.add("photo-drag-ghost");
+                    item.ghost.setAttribute("aria-hidden", "true");
+                    item.ghost.tabIndex = -1;
+                    item.ghost.style.width = `${item.bounds.width}px`;
+                    item.ghost.style.height = `${item.bounds.height}px`;
+                    document.body.append(item.ghost);
+                    item.element.style.opacity = ".35";
+                }
                 scrollFrame = requestAnimationFrame(scrollDuringDrag);
             }
-            ghost.style.left = `${bounds.left + dx}px`;
-            ghost.style.top = `${bounds.top + dy}px`;
+            for (const item of dragItems) {
+                item.ghost.style.left = `${item.bounds.left + dx}px`;
+                item.ghost.style.top = `${item.bounds.top + dy}px`;
+            }
             highlightTarget();
         }
         function finish(pointer) {
@@ -681,14 +724,16 @@
             element.removeEventListener("pointercancel", cancel);
             if (element.hasPointerCapture(pointer.pointerId)) element.releasePointerCapture(pointer.pointerId);
             cancelAnimationFrame(scrollFrame);
-            ghost?.remove();
-            element.style.opacity = "";
+            for (const item of dragItems) {
+                item.ghost?.remove();
+                item.element.style.opacity = "";
+            }
             targetPage?.classList.remove("drag-over");
         }
         function end(pointer) {
-            if (ghost) highlightTarget();
+            if (dragging) highlightTarget();
             const destination = targetPage;
-            const moved = !!ghost;
+            const moved = dragging;
             finish(pointer);
             if (moved) {
                 element.addEventListener("click", suppressClick, { once: true });
@@ -698,7 +743,8 @@
                         grabX, grabY);
                 }
             } else if (wasSelected) {
-                selectPhoto(null);
+                // A plain click on one photo of a multi-selection collapses to that photo; a second click deselects.
+                selectPhoto(selectedIds.size > 1 ? photo.id : null);
             }
         }
         function suppressClick(click) {
@@ -712,26 +758,54 @@
         element.addEventListener("pointercancel", cancel);
     }
 
-    function resizePhoto(photo, initial, corner, dx, dy) {
+    function resizeScale(initial, corner, dx, dy) {
         const left = corner.endsWith("left");
         const top = corner.startsWith("top");
         const horizontal = (left ? -dx : dx) / initial.width;
         const vertical = (top ? -dy : dy) / initial.height;
-        const anchorX = initial.x + (left ? initial.width : 0);
-        const anchorY = initial.y + (top ? initial.height : 0);
-        const maxWidth = left ? anchorX : 100 - anchorX;
-        const maxHeight = top ? anchorY : 100 - anchorY;
-        const scale = clamp(1 + (Math.abs(horizontal) > Math.abs(vertical) ? horizontal : vertical),
-            Math.max(1 / initial.width, 1 / initial.height),
-            Math.min(maxWidth / initial.width, maxHeight / initial.height));
-        photo.width = initial.width * scale;
-        photo.height = initial.height * scale;
-        photo.x = left ? anchorX - photo.width : anchorX;
-        photo.y = top ? anchorY - photo.height : anchorY;
-        photo.imageX = anchorX + (initial.imageX - anchorX) * scale;
-        photo.imageY = anchorY + (initial.imageY - anchorY) * scale;
-        photo.imageWidth = initial.imageWidth * scale;
-        photo.imageHeight = initial.imageHeight * scale;
+        return 1 + (Math.abs(horizontal) > Math.abs(vertical) ? horizontal : vertical);
+    }
+
+    function resizePhotos(targets, corner, dx, dy, lead = targets[0].initial) {
+        const left = corner.endsWith("left");
+        const top = corner.startsWith("top");
+        let scale = resizeScale(lead, corner, dx, dy);
+        // Every photo's allowed scale interval contains 1, so sequential clamping yields a scale valid for all.
+        for (const { initial } of targets) {
+            const anchorX = initial.x + (left ? initial.width : 0);
+            const anchorY = initial.y + (top ? initial.height : 0);
+            scale = clamp(scale,
+                Math.max(1 / initial.width, 1 / initial.height),
+                Math.min((left ? anchorX : 100 - anchorX) / initial.width, (top ? anchorY : 100 - anchorY) / initial.height));
+        }
+        for (const { photo, initial } of targets) {
+            const anchorX = initial.x + (left ? initial.width : 0);
+            const anchorY = initial.y + (top ? initial.height : 0);
+            photo.width = initial.width * scale;
+            photo.height = initial.height * scale;
+            photo.x = left ? anchorX - photo.width : anchorX;
+            photo.y = top ? anchorY - photo.height : anchorY;
+            photo.imageX = anchorX + (initial.imageX - anchorX) * scale;
+            photo.imageY = anchorY + (initial.imageY - anchorY) * scale;
+            photo.imageWidth = initial.imageWidth * scale;
+            photo.imageHeight = initial.imageHeight * scale;
+        }
+    }
+
+    function movePhotos(targets, horizontal, vertical) {
+        let dx = horizontal;
+        let dy = vertical;
+        // Clamp the shared delta so every photo stays on the page and relative positions are kept.
+        for (const { initial } of targets) {
+            dx = clamp(dx, -initial.x, 100 - initial.width - initial.x);
+            dy = clamp(dy, -initial.y, 100 - initial.height - initial.y);
+        }
+        for (const { photo, initial } of targets) {
+            photo.x = initial.x + dx;
+            photo.y = initial.y + dy;
+            photo.imageX = initial.imageX + dx;
+            photo.imageY = initial.imageY + dy;
+        }
     }
 
     function cropPhoto(photo, initial, corner, dx, dy, area) {
@@ -814,11 +888,12 @@
             photo.y + photo.height - photo.imageHeight, photo.y);
     }
 
-    function removePhoto() {
-        if (!selectedPhoto) return;
+    function removePhoto(id = null) {
+        const ids = id ? new Set([id]) : new Set(selectedIds);
+        if (!ids.size) return;
         const before = snapshot();
-        project.photos = project.photos.filter(photo => photo.id !== selectedPhoto);
-        selectedPhoto = null;
+        project.photos = project.photos.filter(photo => !ids.has(photo.id));
+        selectedIds = new Set([...selectedIds].filter(selected => !ids.has(selected)));
         record(before);
         render();
     }
@@ -826,17 +901,26 @@
     function movePhotoInGrid(id, targetMonth, event, targetArea, grabX, grabY) {
         const photo = project.photos.find(item => item.id === id);
         if (!photo) return;
+        const group = selectedIds.has(id) ? selectedPhotos() : [photo];
         const area = targetArea.getBoundingClientRect();
-        const x = clamp((event.clientX - area.left) / area.width * 100 - grabX * photo.width, 0, 100 - photo.width);
-        const y = clamp((event.clientY - area.top) / area.height * 100 - grabY * photo.height, 0, 100 - photo.height);
+        let dx = (event.clientX - area.left) / area.width * 100 - grabX * photo.width - photo.x;
+        let dy = (event.clientY - area.top) / area.height * 100 - grabY * photo.height - photo.y;
+        // Clamp the shared delta so every photo of the selection stays on the page.
+        for (const item of group) {
+            dx = clamp(dx, -item.x, 100 - item.width - item.x);
+            dy = clamp(dy, -item.y, 100 - item.height - item.y);
+        }
         const before = snapshot();
-        photo.imageX += x - photo.x;
-        photo.imageY += y - photo.y;
-        photo.x = x;
-        photo.y = y;
-        if (photo.month !== targetMonth) {
-            photo.z = Math.max(0, ...project.photos.filter(item => item.month === targetMonth).map(item => item.z)) + 1;
-            photo.month = targetMonth;
+        let z = Math.max(0, ...project.photos.filter(item => item.month === targetMonth).map(item => item.z));
+        for (const item of [...group].sort((first, second) => first.z - second.z)) {
+            item.imageX += dx;
+            item.imageY += dy;
+            item.x += dx;
+            item.y += dy;
+            if (item.month !== targetMonth) {
+                item.z = ++z;
+                item.month = targetMonth;
+            }
         }
         record(before);
         render();
@@ -848,7 +932,7 @@
     }
 
     function movePhotoLayer(direction) {
-        const photo = project.photos.find(item => item.id === selectedPhoto);
+        const photo = project.photos.find(item => item.id === menuPhotoId);
         if (!photo) return;
         const ordered = orderedPhotos(photo.month);
         const from = ordered.indexOf(photo);
@@ -977,7 +1061,7 @@
         project = parsed;
         month = view?.month ?? 0;
         folder = chosen;
-        selectedPhoto = null;
+        selectedIds = new Set();
         undoStack = [];
         redoStack = [];
         savedProject = saved;
@@ -1161,7 +1245,7 @@
         project = model.blankProject();
         month = 0;
         folder = null;
-        selectedPhoto = null;
+        selectedIds = new Set();
         undoStack = [];
         redoStack = [];
         savedProject = snapshot();
@@ -1237,7 +1321,7 @@
         if (!undoStack.length) return;
         redoStack.push(snapshot());
         project = undoStack.pop();
-        selectedPhoto = null;
+        selectedIds = new Set();
         render();
         if (elements.textsDialog.open) renderTextList();
     }
@@ -1246,7 +1330,7 @@
         if (!redoStack.length) return;
         undoStack.push(snapshot());
         project = redoStack.pop();
-        selectedPhoto = null;
+        selectedIds = new Set();
         render();
         if (elements.textsDialog.open) renderTextList();
     }
@@ -1305,7 +1389,7 @@
         if (event.key === "Escape" && !elements.photoMenu.hidden) {
             event.preventDefault();
             closePhotoMenu();
-            const photo = Array.from(document.querySelectorAll(".photo")).find(element => element.dataset.id === selectedPhoto);
+            const photo = Array.from(document.querySelectorAll(".photo")).find(element => element.dataset.id === menuPhotoId);
             photo?.focus({ preventScroll: true });
             return;
         }
@@ -1329,13 +1413,13 @@
         const direction = {
             ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]
         }[event.key];
-        if (direction && selectedPhoto && !event.altKey && !event.metaKey) {
+        if (direction && selectedIds.size && !event.altKey && !event.metaKey) {
             event.preventDefault();
-            adjustSelectedPhoto(event, ...direction);
+            adjustSelectedPhotos(event, ...direction);
             return;
         }
         if (event.ctrlKey || event.metaKey || event.altKey) return;
-        if ((event.key === "Delete" || event.key === "Backspace") && selectedPhoto) {
+        if ((event.key === "Delete" || event.key === "Backspace") && selectedIds.size) {
             event.preventDefault();
             removePhoto();
             return;
